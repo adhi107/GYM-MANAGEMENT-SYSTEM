@@ -1,0 +1,51 @@
+name: Verify Formline
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run typecheck:mobile
+      - run: uv sync --project apps/api --python 3.12 --locked
+      - run: uv run --project apps/api pytest apps/api/tests -q
+      - run: uv run --project apps/api python scripts/generate_contract.py --check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-verification
+          path: |
+            test-results/
+            .cache/verification/
+          include-hidden-files: true
+          if-no-files-found: ignore
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker compose up --build -d
+      - run: curl --fail --retry 18 --retry-all-errors --retry-delay 4 http://127.0.0.1:8080/health
+      - run: curl --fail http://127.0.0.1:8080/api/openapi.json -o /dev/null
+      - run: curl --fail http://127.0.0.1:8080/ -o /dev/null
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down
+

@@ -1,0 +1,15 @@
+{
+  "name": "formline-fitness",
+  "private": true,
+  "workspaces": ["apps/web", "apps/mobile", "packages/shared-types", "packages/api-client", "packages/design-tokens"],
+  "scripts": {
+    "dev": "npm run dev -w @formline/web",
+    "build": "npm run build -w @formline/web",
+    "test": "npm run test -w @formline/web",
+    "test:e2e": "playwright test",
+    "mobile": "npm run start -w @formline/mobile",
+    "typecheck:mobile": "npm run typecheck -w @formline/mobile"
+  },
+  "devDependencies": {"@playwright/test": "1.56.1", "typescript": "5.8.3"}
+}
+

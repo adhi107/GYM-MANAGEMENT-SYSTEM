@@ -1,0 +1,8 @@
+{
+  "terms": [{"months": 1, "days": 30}, {"months": 3, "days": 90}, {"months": 6, "days": 180}],
+  "offerings": [
+    {"key": "strength", "name": "Only Strength Membership", "description": "Strength training access.", "prices": [899, 1999, 3499]},
+    {"key": "cardio-strength", "name": "Cardio + Strength", "description": "Cardio and strength training access.", "prices": [1099, 2999, 5499]},
+    {"key": "personal-training", "name": "Personal Training", "description": "Personal training.", "prices": [2499, 5999, 9999]}
+  ]
+}
