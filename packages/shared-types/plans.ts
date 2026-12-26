@@ -4,6 +4,15 @@ export function planTerm(plan: PublicGymPlan) {
   return plan.term ?? (plan.duration_days + (plan.duration_days === 1 ? ' day' : ' days'));
 }
 
+export function comparePlanPrice(plan:PublicGymPlan, options:PublicGymPlan[]) {
+  const months = plan.duration_months ?? 0;
+  const monthly = options.find(option => option.duration_months === 1);
+  return {
+    perMonthMinor: months > 1 ? Math.round(plan.price_minor/months) : null,
+    savingsMinor: monthly && months > 1 ? Math.max(0,monthly.price_minor*months-plan.price_minor) : 0,
+  };
+}
+
 export function groupPlans(plans: PublicGymPlan[]) {
   const groups = new Map<string, {key: string; title: string; options: PublicGymPlan[]}>();
   for (const plan of plans) {

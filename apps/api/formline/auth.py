@@ -13,8 +13,8 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Re
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from .domain import (COACHES, CUSTOMERS, FEATURES, FULL_MEMBER_ACCESS, ROLE_PERMISSIONS,
-                     Credentials, Password, deny, entitlements, missing, now, parse_time, stamp)
+from .domain import (ACTIVE_MEMBER, COACHES, CUSTOMERS, FEATURES, FULL_MEMBER_ACCESS, ROLE_PERMISSIONS,
+                     Credentials, Password, deny, entitlements, missing, now, parse_time, stamp, tenant_logo_url)
 from .store import PLATFORM, Conflict, Doc, Store
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -84,14 +84,14 @@ class Actor:
         branches = self.user["branch_ids"]
         return not branches or row.get("branch_id") in branches
 
-    async def member(self, member_id: str | None = None, *, consent=False) -> Doc:
+    async def member(self, member_id: str | None = None, *, consent=False, include_archived=False) -> Doc:
         target = member_id or self.user.get("member_id")
         if not target:
             raise HTTPException(422, "A member is required")
         if self.customer and target != self.user["member_id"]:
             missing()
         record = await self.store.get("members", self.tenant_id, target)
-        if not record or record["status"] == "archived":
+        if not record or (record["status"] == "archived" and not (include_archived and not self.customer and not self.coach)):
             missing()
         self.branch(record["branch_id"])
         if self.coach and record.get("trainer_id") != self.user["id"]:
@@ -101,6 +101,7 @@ class Actor:
         return record
 
     def public_member(self, member: Doc) -> Doc:
+        member = {k: v for k, v in member.items() if k != "access_revision"}
         if self.customer or (member.get("progress_consent") and
                              (self.coach or self.user["role"] in FULL_MEMBER_ACCESS)):
             return member
@@ -115,6 +116,10 @@ async def context(store: Store, user: Doc, session: Doc) -> Actor:
         if not organization or organization["status"] in {"suspended", "provisioning"}:
             deny("Workspace is unavailable")
         available = await entitlements(store, organization)
+    if user["role"] in CUSTOMERS:
+        revision = await member_access_revision(store, user)
+        if session.get("member_access_revision") != revision:
+            raise HTTPException(401, "Session expired")
     permissions = ROLE_PERMISSIONS.get(user["role"])
     if permissions is None:
         custom = await store.get("roles", user["tenant_id"], user["role"])
@@ -122,12 +127,20 @@ async def context(store: Store, user: Doc, session: Doc) -> Actor:
     return Actor(store, user, organization, permissions, available, session)
 
 
+async def member_access_revision(store: Store, user: Doc):
+    member = await store.get("members", user["tenant_id"], user["member_id"]) if user.get("member_id") else None
+    if not member or member["status"] not in ACTIVE_MEMBER:
+        raise HTTPException(401, "Member access is disabled. Contact your gym.")
+    return member.get("access_revision")
+
+
 def profile(actor: Actor) -> Doc:
     public = {key: actor.user[key] for key in ("id", "username", "name", "role", "member_id",
                                                "tenant_id", "branch_ids", "must_change_password")}
     tenant = actor.tenant
     return {
-        "user": public, "tenant": {k: tenant[k] for k in ("id", "name", "slug", "timezone", "currency", "accent")} if tenant else None,
+        "user": public, "tenant": {**{k: tenant[k] for k in ("id", "name", "slug", "timezone", "currency", "accent")},
+                                   "logo_url": tenant_logo_url(tenant)} if tenant else None,
         "permissions": sorted(actor.permissions), "features": sorted(actor.features),
     }
 
@@ -241,10 +254,12 @@ async def login(payload: Credentials, request: Request, response: Response):
         raise HTTPException(401, "Invalid credentials or workspace")
     secret = token_urlsafe(40)
     expiry = now() + (timedelta(days=request.app.state.config.refresh_days) if payload.remember else timedelta(hours=12))
-    actor = await context(store, user, {})
+    revision = await member_access_revision(store, user) if user["role"] in CUSTOMERS else None
+    actor = await context(store, user, {"member_access_revision": revision})
     session = await store.add("refresh_sessions", user["tenant_id"], {
         "user_id": user["id"], "digest": digest(secret), "revoked": False, "created_at": stamp(),
         "expires_at": expiry.isoformat(), "purge_at": expiry, "remember": payload.remember,
+        "member_access_revision": revision,
     }, uuid4().hex)
     actor.session = session
     return auth_response(request, response, actor, secret, native)

@@ -1,4 +1,5 @@
 import asyncio
+from io import BytesIO
 import json
 import jwt
 import os
@@ -8,6 +9,7 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pymongo import AsyncMongoClient
+from PIL import Image
 
 from formline.auth import create_user, password_hasher
 from formline.config import Settings
@@ -62,6 +64,437 @@ async def provision(client, admin, slug):
     })
     assert response.status_code == 200, response.text
     return owner
+
+
+@pytest.mark.asyncio
+async def test_platform_gym_controls_isolate_usage_assets_plans_and_access(service):
+    _, client = service
+    admin_session = await login(client, "superadmin")
+    admin = auth(admin_session)
+    owner = auth(await provision(client, admin_session, "brand-test"))
+    unrelated = auth(await login(client, "owner", tenant="elite-fitness"))
+    root = "/api/v1/platform"
+    tenant = root+"/tenants/brand-test"
+    logo_path = tenant+"/logo"
+    members_path = tenant+"/members"
+    member = await client.post("/api/v1/members", headers=owner, json={"name":"Brand Test Member","status":"trial"})
+    assert member.status_code == 201, member.text
+    member_id = member.json()["id"]
+    directory = (await client.get(root+"/tenants", headers=admin)).json()
+    gym = next(row for row in directory if row["id"] == "brand-test")
+    assert gym["usage"] == {"total":1,"seats_used":1,"active":0,"trial":1,"inactive":0,"suspended":0,"archived":0}
+    detail = (await client.get(tenant, headers=admin)).json()
+    assert detail["branches"][0]["usage"]["trial"] == 1
+    assert (await client.get(members_path, headers=unrelated)).status_code == 403
+    listed = (await client.get(members_path, headers=admin, params={"status":"trial","q":"Brand Test","limit":1})).json()
+    assert listed["total"] == 1 and listed["items"][0]["id"] == member_id and "email" not in listed["items"][0]
+    access = await client.patch(members_path+"/"+member_id+"/access", headers=admin,
+                                json={"version":member.json()["version"],"action":"archive","reason":"Test archival"})
+    assert access.status_code == 200 and access.json()["status"] == "archived"
+    assert (await client.get(tenant, headers=admin)).json()["usage"]["seats_used"] == 0
+    assert (await client.patch(members_path+"/"+member_id+"/access", headers=admin,
+                               json={"version":access.json()["version"],"action":"restore","reason":"Test restore"})).json()["status"] == "trial"
+
+    stream = BytesIO()
+    Image.new("RGB", (24, 18), "#86bc24").save(stream, "PNG")
+    assert (await client.put(logo_path, headers=owner, content=stream.getvalue())).status_code == 403
+    assert (await client.put(logo_path, headers=admin, content=b"<svg onload='alert(1)'/>")).status_code == 422
+    assert (await client.put(logo_path, headers=admin, content=b"x"*(2*1024*1024+1))).status_code == 413
+    first = await client.put(logo_path, headers=admin, content=stream.getvalue())
+    assert first.status_code == 200, first.text
+    url = first.json()["logo_url"]
+    image = await client.get(url)
+    assert image.headers["Content-Type"] == "image/png" and image.content.startswith(b"\x89PNG")
+    assert (await client.get(url.replace("brand-test","elite-fitness"))).status_code == 404
+    assert (await client.get("/api/v1/auth/me", headers=owner)).json()["tenant"]["logo_url"] == url
+    assert (await client.get("/api/v1/public/brand-test")).json()["logo_url"] == url
+    assert (await client.get("/api/v1/public/brand-test/branding")).json()["logo_url"] == url
+
+    plans = tenant+"/membership-plans"
+    created = await client.post(plans, headers=admin,json={"name":"Brand Test Day Pass","duration_days":1,"price_minor":25000})
+    plan = created.json()
+    assert created.status_code == 201, created.text
+    edited = await client.patch(plans+"/"+plan["id"],headers=admin,json={
+        "name":plan["name"],"price_minor":28000,"joining_fee_minor":2000,"version":plan["version"],"highlights":["Day access"],
+    })
+    assert edited.status_code == 200, edited.text
+    assert (await client.get("/api/v1/public/brand-test")).json()["plans"][0]["price_minor"] == 28000
+    assert not any(row["id"] == plan["id"] for row in (await client.get("/api/v1/public/elite-fitness")).json()["plans"])
+
+    tier = await client.put(root+"/plans/brand-private",headers=admin,json={
+        "name":"Private tier","workspace_id":"brand-test","features":["members","memberships","public","workouts"],
+        "member_limit":20,"branch_limit":2,"price_minor":199900,
+    })
+    assert tier.status_code == 200, tier.text
+    assert (await client.put(root+"/tenants/elite-fitness/subscription",headers=admin,json={"plan_id":"brand-private"})).status_code == 404
+    assert (await client.put(tenant+"/subscription",headers=admin,json={"plan_id":"brand-private"})).status_code == 200
+    assert "workouts" in (await client.get("/api/v1/auth/me",headers=owner)).json()["features"]
+    override = tenant+"/features/workouts"
+    assert (await client.put(override,headers=admin,json={"enabled":False})).status_code == 200
+    assert "workouts" not in (await client.get("/api/v1/auth/me",headers=owner)).json()["features"]
+    assert "workouts" in (await client.get("/api/v1/auth/me",headers=unrelated)).json()["features"]
+    assert (await client.delete(override,headers=admin)).status_code == 204
+    assert "workouts" in (await client.get("/api/v1/auth/me",headers=owner)).json()["features"]
+    assert (await client.put(tenant+"/features/public",headers=admin,json={"enabled":False})).status_code == 200
+    assert (await client.get("/api/v1/public/brand-test")).status_code == 404
+    assert (await client.get("/api/v1/public/brand-test/branding")).json()["logo_url"] == url
+    assert (await client.delete(logo_path, headers=admin)).json()["logo_url"] is None
+    assert (await client.get(url)).status_code == 404
+    activity = (await client.get(root+"/activity", headers=admin, params={"workspace":"brand-test","limit":50})).json()
+    assert {"branding.logo_uploaded","branding.logo_removed","member.access_updated","entitlement.reset","membership_plan.updated"} <= {
+        item["action"] for item in activity["items"]}
+    assert (await client.get(root+"/activity", headers=owner)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_member_lifecycle_invalidates_sessions_and_preserves_history(service):
+    _, client = service
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    member = await login(client, "customer", tenant="elite-fitness")
+    trainer = auth(await login(client, "trainer", tenant="elite-fitness"))
+    endpoint = "/api/v1/members/maya"
+    assert (await client.patch(endpoint, headers=trainer, json={"status": "inactive"})).status_code == 403
+    assert (await client.patch(endpoint, headers=owner, json={"status": "inactive"})).status_code == 200
+    assert (await client.get("/api/v1/dashboard", headers=auth(member))).status_code == 401
+    assert (await client.patch(endpoint, headers=owner, json={"status": "active"})).status_code == 200
+    refreshed = await client.post("/api/v1/auth/refresh", json={"refresh_token": member["refresh_token"]})
+    assert refreshed.status_code == 401
+    replacement = await login(client, "customer", tenant="elite-fitness")
+    assert (await client.delete(endpoint, headers=owner)).status_code == 204
+    assert (await client.get("/api/v1/dashboard", headers=auth(replacement))).status_code == 401
+    directory = (await client.get("/api/v1/members?status=archived", headers=owner)).json()
+    assert [row["id"] for row in directory["items"]] == ["maya"]
+    profile = (await client.get("/api/v1/profile/members/maya", headers=owner)).json()
+    assert profile["member"]["status"] == "archived"
+    assert profile["memberships"] and profile["attendance"]["last_visit"]
+    restored = await client.post(endpoint+"/restore", headers=owner)
+    assert restored.json()["status"] == "active"
+    assert (await client.get("/api/v1/dashboard", headers=auth(replacement))).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_workout_templates_batch_scope_snapshot_and_completion(service):
+    _, client = service
+    trainer = auth(await login(client, "trainer", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    root = "/api/v1/workouts"
+    assert (await client.get(root+"/templates", headers=member)).status_code == 403
+    payload = {"title": "Strength circuit", "level": "Beginner", "focus": "Strength",
+               "exercises": [{"title": "Goblet squat", "sets": 3, "reps": 10}]}
+    created = await client.post(root+"/templates", headers=trainer, json=payload)
+    assert created.status_code == 201, created.text
+    template = created.json()
+    edit = root+"/templates/"+template["id"]
+    assignment = edit+"/assign"
+    assert (await client.post(assignment, headers=trainer, json={"member_ids": ["maya", "member-01"]})).status_code == 404
+    assert (await client.get(root+"/programs", headers=member)).json() == []
+    batch = {"member_ids": ["maya", "member-03", "maya"]}
+    first, second = await asyncio.gather(*(client.post(assignment, headers=trainer, json=batch) for _ in range(2)))
+    assert first.status_code == second.status_code == 200
+    assigned = first.json()["assigned"]
+    assert len(assigned) == 2 and assigned == second.json()["assigned"]
+    assert (await client.put(edit, headers=trainer, json={**payload, "version": template["version"],
+                                                          "title": "Updated circuit"})).status_code == 200
+    program = (await client.get(root+"/programs", headers=member)).json()[0]
+    assert program["title"] == payload["title"]
+    complete = {"assignment_id": program["id"], "idempotency_key": "completed-01", "minutes": 25}
+    assert (await client.post(root+"/programs/complete", headers=member,
+                              json={**complete, "assignment_id": assigned[1]["id"]})).status_code == 404
+    result = await client.post(root+"/programs/complete", headers=member, json=complete)
+    assert result.status_code == 201
+    assert (await client.post(root+"/programs/complete", headers=member, json=complete)).json() == result.json()
+    assert (await client.delete(root+"/programs/"+program["id"], headers=trainer)).status_code == 204
+    assert (await client.get(root+"/programs", headers=member)).json() == []
+    assert (await client.get(root, headers=member)).json()["sessions"][0]["id"] == result.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_weekly_workout_schedule_tracks_unique_completions_and_rest_days(service):
+    _, client = service
+    coach = auth(await login(client, "trainer", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    root = "/api/v1/workouts"
+    template = await client.post(root+"/templates", headers=coach, json={
+        "title": "Beginner rotation", "focus": "Fitness", "level": "Beginner", "cadence": "weekly",
+        "exercises": [{"title": "Walk", "day": 1, "minutes": 12, "sets": 1, "reps": 1},
+                      {"title": "Step-up", "day": 3, "sets": 3, "reps": 10}],
+    })
+    assert template.status_code == 201, template.text
+    assigned = await client.post(root+"/templates/"+template.json()["id"]+"/assign", headers=coach,
+                                 json={"member_ids": ["maya"]})
+    assert assigned.status_code == 200, assigned.text
+    schedule = (await client.get(root+"/schedule", headers=member, params={"days": 8})).json()
+    day_one, rest, day_three = schedule["days"][:3]
+    assert (schedule["completed"], schedule["remaining"], schedule["total"]) == (0, 3, 3)
+    assert not rest["workouts"]
+    assert [item["title"] for item in day_three["workouts"][0]["exercises"]] == ["Step-up"]
+    payload = {"assignment_id": day_one["workouts"][0]["id"], "workout_on": day_one["date"], "minutes": 12}
+    checklist = root+"/programs/"+payload["assignment_id"]+"/days/"+day_one["date"]+"/exercises/0"
+    assert (await client.put(checklist, headers=coach, json={"completed": True})).status_code == 403
+    assert (await client.put(checklist, headers=member, json={"completed": True})).json() == {"checked_exercises": [0]}
+    assert (await client.get(root+"/schedule", headers=member)).json()["days"][0]["workouts"][0]["checked_exercises"] == [0]
+    assert (await client.put(checklist, headers=member, json={"completed": False})).json() == {"checked_exercises": []}
+    first, second = await asyncio.gather(*(client.post(root+"/programs/complete", headers=member, json=payload) for _ in range(2)))
+    assert first.status_code == second.status_code == 201, first.text
+    assert first.json()["id"] == second.json()["id"]
+    assert [exercise["title"] for exercise in first.json()["exercises"]] == ["Walk"]
+    assert (await client.post(root+"/programs/complete", headers=member,
+                              json={**payload, "workout_on": day_three["date"]})).status_code == 422
+    refreshed = (await client.get(root+"/schedule", headers=coach, params={"days": 8, "member_id": "maya"})).json()
+    assert (refreshed["completed"], refreshed["remaining"]) == (1, 2)
+    assert refreshed["days"][0]["workouts"][0]["completed"]
+    assert refreshed["days"][0]["workouts"][0]["checked_exercises"] == [0]
+    program = assigned.json()["assigned"][0]
+    changed = await client.put(root+"/programs/"+program["id"], headers=coach, json={
+        "title": "Updated rotation", "focus": "Fitness", "level": "Beginner", "cadence": "weekly", "version": program["version"],
+        "exercises": [{"title": "Stationary bike", "day": 3, "sets": 1, "reps": 1, "minutes": 20}],
+    })
+    assert changed.status_code == 200, changed.text
+    schedule = (await client.get(root+"/schedule", headers=member)).json()
+    assert schedule["days"][0]["workouts"][0]["title"] == "Beginner rotation"
+    assert schedule["days"][0]["workouts"][0]["completed"]
+    assert schedule["days"][2]["workouts"][0]["title"] == "Updated rotation"
+    assert schedule["days"][2]["workouts"][0]["exercises"][0]["title"] == "Stationary bike"
+
+    starter = next(row for row in (await client.get(root+"/templates", headers=coach)).json() if row.get("built_in"))
+    starter_input = {key: starter[key] for key in ("title", "level", "focus", "exercises", "version")}
+    custom = await client.put(root+"/templates/"+starter["id"], headers=coach, json={**starter_input, "notes": "Updated starter"})
+    assert custom.status_code == 200 and custom.json()["id"] == starter["id"]
+    assert (await client.put(root+"/templates/"+starter["id"], headers=coach, json=starter_input)).status_code == 409
+    plan = (await client.get(root, headers=member)).json()["plans"][0]
+    legacy = await client.put(root+"/plans/"+plan["id"], headers=coach, json={
+        "title": "Updated strength plan", "sets": 4, "reps": 10, "version": plan["version"],
+    })
+    assert legacy.status_code == 200 and legacy.json()["sets"] == 4
+
+
+@pytest.mark.asyncio
+async def test_meal_plan_assignment_tracking_and_future_template_update(service):
+    _, client = service
+    trainer = auth(await login(client, "trainer", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    root = "/api/v1/nutrition"
+    assert (await client.get(root+"/templates", headers=member)).status_code == 403
+    starters = (await client.get(root+"/templates", headers=trainer)).json()
+    assert {row["cadence"] for row in starters} == {"daily", "weekly", "monthly"}
+    starter = starters[0]
+    starter_input = {key: starter[key] for key in ("title", "cadence", "focus", "meals", "version")}
+    customized = await client.put(root+"/templates/"+starter["id"], headers=trainer,
+                                  json={**starter_input, "notes": "Gym-specific meal preparation"})
+    assert customized.status_code == 200, customized.text
+    assert customized.json()["id"] == starter["id"]
+    assert (await client.put(root+"/templates/"+starter["id"], headers=trainer, json=starter_input)).status_code == 409
+    payload = {"title": "Weekly prep", "cadence": "weekly", "meals": [
+        {"day": 1, "slot": "breakfast", "title": "Overnight oats", "foods": [{"name": "Oats", "portion": "½ cup"}]},
+        {"day": 2, "slot": "lunch", "title": "Rice bowl", "foods": [{"name": "Rice"}]},
+    ]}
+    template = await client.post(root+"/templates", headers=trainer, json=payload)
+    assert template.status_code == 201, template.text
+    endpoint = root+"/templates/"+template.json()["id"]
+    assert (await client.post(endpoint+"/assign", headers=trainer, json={"member_ids": ["member-01"]})).status_code == 404
+    result = await client.post(endpoint+"/assign", headers=trainer, json={"member_ids": ["maya"], "note": "Prep on Sundays"})
+    assignment = result.json()["assigned"][0]["assignment"]
+    schedule = (await client.get(root+"/schedule", headers=member)).json()
+    today = schedule["today"]
+    assert schedule["days"][0]["plan"]["note"] == "Prep on Sundays"
+    assert schedule["days"][1]["plan"]["meals"][0]["title"] == "Rice bowl"
+    assert schedule["remaining"] == 1
+    check = await client.put(root+"/tracking/"+today+"/breakfast", headers=member,
+                             json={"assignment_id": assignment["id"], "status": "completed", "note": "Packed ahead"})
+    assert check.status_code == 200, check.text
+    edit = await client.put(endpoint, headers=trainer, json={**payload, "title": "Updated prep", "version": template.json()["version"]})
+    assert edit.status_code == 200, edit.text
+    refreshed = await client.post(root+"/assignments/maya/"+assignment["id"]+"/refresh", headers=trainer,
+                                  json={"version": assignment["version"]})
+    assert refreshed.status_code == 200, refreshed.text
+    schedule = (await client.get(root+"/schedule", headers=trainer, params={"member_id": "maya"})).json()
+    assert (schedule["completed"], schedule["remaining"]) == (1, 0)
+    assert schedule["days"][0]["plan"]["title"] == "Weekly prep"
+    assert schedule["days"][0]["plan"]["meals"][0]["tracking"]["note"] == "Packed ahead"
+    assert schedule["days"][1]["plan"]["title"] == "Updated prep"
+    assert schedule["days"][1]["plan"]["meals"][0]["tracking"] is None
+    overlap = await client.post(root+"/templates/"+starters[0]["id"]+"/assign", headers=trainer, json={"member_ids": ["maya"]})
+    assert not overlap.json()["assigned"] and overlap.json()["unavailable"][0]["member_id"] == "maya"
+
+
+@pytest.mark.asyncio
+async def test_class_reservations_notices_and_rescheduled_reminders(service, monkeypatch):
+    app, client = service
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    await create_user(app.state.store, "elite-fitness", "other-class-member", PASS, "Other Member", "customer", member_id="member-01")
+    other = auth(await login(client, "other-class-member", PASS, "elite-fitness"))
+    root = "/api/v1/classes"
+    start = now()+timedelta(hours=2)
+    payload = {"title": "Private circuit", "instructor": "Jordan", "branch_id": "main", "starts_at": start.isoformat(),
+               "capacity": 2, "duration_minutes": 45, "reminder_minutes": 30, "member_ids": ["maya"],
+               "private": True, "request_id": "reserved-circuit"}
+    first, second = await asyncio.gather(*(client.post(root, headers=owner, json=payload) for _ in range(2)))
+    assert first.status_code == second.status_code == 201, first.text
+    row = first.json()
+    assert row["id"] == second.json()["id"]
+    assert (row["booked_count"], row["notified_members"], row["duration_minutes"]) == (1, 1, 45)
+    endpoint = root+"/"+row["id"]
+    assert (await client.get(endpoint+"/roster", headers=owner)).json() == [
+        {"id": "maya", "name": "Maya Chen", "invited": True, "booked": True},
+    ]
+    assert (await client.get(endpoint+"/roster", headers=member)).status_code == 403
+    assert all(item["id"] != row["id"] for item in (await client.get(root, headers=other)).json())
+    assert (await client.post(endpoint+"/booking", headers=other)).status_code == 404
+
+    async def subjects(headers):
+        inbox = (await client.get("/api/v1/notifications", headers=headers)).json()
+        return [item["subject"] for item in inbox if row["id"] in item.get("link", "")]
+
+    assert await subjects(member) == ["Class reserved"]
+    paged = (await client.get("/api/v1/notifications/page", headers=member, params={"limit": 1})).json()
+    assert paged["items"][0]["subject"] == "Class reserved"
+    assert paged["total"] >= paged["unread"] >= 1
+    new_start = start+timedelta(hours=1)
+    updated = await client.patch(endpoint, headers=owner, json={
+        "title": payload["title"], "instructor": payload["instructor"], "starts_at": new_start.isoformat(),
+        "capacity": 2, "version": row["version"],
+    })
+    assert updated.status_code == 200, updated.text
+    monkeypatch.setattr("formline.in_app.now", lambda: start-timedelta(minutes=5))
+    assert await subjects(member) == ["Class schedule updated", "Class reserved"]
+    monkeypatch.setattr("formline.in_app.now", lambda: new_start-timedelta(minutes=5))
+    assert (await subjects(member))[0] == "Upcoming class"
+    assert not await subjects(other)
+    cancelled = await client.post(endpoint+"/cancel", headers=owner, json={
+        "version": updated.json()["version"], "reason": "Equipment maintenance",
+    })
+    assert cancelled.status_code == 200, cancelled.text
+    assert "Class cancelled" in await subjects(member) and "Upcoming class" not in await subjects(member)
+
+
+@pytest.mark.asyncio
+async def test_expense_correction_and_filtered_report(service):
+    app, client = service
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    trainer = auth(await login(client, "trainer", tenant="elite-fitness"))
+    root = "/api/v1/finance"
+    tenant = await app.state.store.get("tenants", PLATFORM, "elite-fitness")
+    when = local_today(tenant).isoformat()
+    payload = {"description": "Filter test invoice", "category": "Filters", "vendor": "Supplier",
+               "amount_minor": 1250, "incurred_on": when, "branch_id": "main", "idempotency_key": "expense-test"}
+    created = await client.post(root+"/expenses", headers=owner, json=payload)
+    assert created.status_code == 201, created.text
+    row = created.json()
+    correction = {k: payload[k] for k in ("description","category","vendor","incurred_on")}
+    correction.update(amount_minor=2500, reason="Correct invoice total", version=row["version"])
+    endpoint = root+"/expenses/"+row["id"]
+    assert (await client.patch(endpoint, headers=trainer, json=correction)).status_code == 403
+    updated = await client.patch(endpoint, headers=owner, json=correction)
+    assert updated.json()["corrections"][0]["before"]["amount_minor"] == 1250
+    assert (await client.patch(endpoint, headers=owner, json=correction)).status_code == 409
+    filters = {"starts_on": when, "ends_on": when, "branch": "main"}
+    ledger = (await client.get(root+"/expenses", headers=owner, params={**filters,"category":"filters"})).json()
+    assert [(item["id"],item["amount_minor"]) for item in ledger] == [(row["id"],2500)]
+    paged = (await client.get(root+"/expenses/page", headers=owner, params={**filters,"q":"supplier","limit":1})).json()
+    assert paged["total"] == 1 and paged["items"][0]["id"] == row["id"]
+    report = (await client.get(root+"/report", headers=owner, params=filters)).json()
+    assert {"category":"Filters","amount_minor":2500} in report["by_category"]
+    statement = await client.get(root+"/expenses/export", headers=owner, params={**filters,"category":"filters"})
+    assert statement.status_code == 200 and "Supplier" in statement.text and "25.00" in statement.text
+
+
+@pytest.mark.asyncio
+async def test_public_catalogue_uses_each_gym_plan_and_member_features(service):
+    _, client = service
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    admin = auth(await login(client, "superadmin"))
+    endpoint = "/api/v1/public/elite-fitness"
+    before = (await client.get(endpoint)).json()
+    plan = next(row for row in before["plans"] if row["id"] == "monthly")
+    data = {"collection": "Strength Club", "description": "Open gym access", "highlights": ["Strength floor", "Equipment orientation"]}
+    edit = "/api/v1/membership-plans/monthly/presentation"
+    assert (await client.patch(edit, headers=member, json=data)).status_code == 403
+    assert (await client.patch(edit, headers=owner, json=data)).status_code == 200
+    response = (await client.get(endpoint)).json()
+    public_plan = next(row for row in response["plans"] if row["id"] == "monthly")
+    assert all(public_plan[key] == value for key, value in data.items())
+    assert public_plan["price_minor"] == plan["price_minor"]
+    assert "qr" in response["member_features"] and "finance" not in response["member_features"]
+    feature = "/api/v1/platform/tenants/elite-fitness/features/qr"
+    assert (await client.put(feature, headers=admin, json={"enabled": False})).status_code == 200
+    updated = (await client.get(endpoint)).json()["member_features"]
+    assert "qr" not in updated and "workouts" in updated
+    other = (await client.get("/api/v1/public/fitness-zone-attili")).json()
+    assert not any(row.get("collection") == data["collection"] for row in other["plans"])
+
+
+@pytest.mark.asyncio
+async def test_pricing_changes_keep_submitted_quotes_and_retire_plans(service):
+    _, client = service
+    owner = auth(await login(client,"fitness-zone-owner",tenant="fitness-zone-attili"))
+    elite = auth(await login(client,"owner",tenant="elite-fitness"))
+    buyer = auth(await login(client,"customer",tenant="elite-fitness"))
+    catalogue = "/api/v1/public/fitness-zone-attili"
+    plan_id = "cardio-strength-3m"
+    existing = next(row for row in (await client.get("/api/v1/membership-plans",headers=owner)).json() if row["id"] == plan_id)
+    draft = {"plan_id":plan_id,"branch_id":"main","name":"Quoted Member","contact":"quoted@example.test",
+             "quote_minor":299900,"request_id":"price-before-change"}
+    quote = await client.post(catalogue+"/checkout",json=draft)
+    assert quote.status_code == 201, quote.text
+    payload = {"name":existing["name"],"collection":existing["collection"],"description":existing["description"],
+               "price_minor":305099,"joining_fee_minor":5000,"version":existing["version"]}
+    endpoint = "/api/v1/membership-plans/"+plan_id
+    assert (await client.patch(endpoint,headers=buyer,json=payload)).status_code == 403
+    assert (await client.patch(endpoint,headers=elite,json=payload)).status_code == 404
+    updated = await client.patch(endpoint,headers=owner,json=payload)
+    assert updated.status_code == 200, updated.text
+    assert (await client.patch(endpoint,headers=owner,json=payload)).status_code == 409
+    published = next(row for row in (await client.get(catalogue)).json()["plans"] if row["id"] == plan_id)
+    assert (published["price_minor"],published["joining_fee_minor"]) == (305099,5000)
+    history = (await client.get(endpoint+"/rate-history",headers=owner)).json()
+    assert history[0]["before"]["price_minor"] == 299900
+    assert history[0]["after"]["joining_fee_minor"] == 5000
+    assert (await client.post(catalogue+"/checkout",json={**draft,"request_id":"stale-price"})).status_code == 409
+    assert (await client.post(catalogue+"/checkout",json=draft)).json() == quote.json()
+    retired = await client.patch(endpoint,headers=owner,
+                                 json={**payload,"retired":True,"version":updated.json()["version"]})
+    assert retired.status_code == 200
+    assert not any(row["id"] == plan_id for row in (await client.get(catalogue)).json()["plans"])
+    assert (await client.post(catalogue+"/checkout",json={**draft,"request_id":"retired","quote_minor":310099})).status_code == 404
+    assert (await client.post(catalogue+"/checkout",json=draft)).json() == quote.json()
+    inbox = (await client.get("/api/v1/membership-requests",headers=owner)).json()
+    reference = quote.json()["reference"]
+    approval = await client.post("/api/v1/membership-requests/"+reference+"/decision",headers=owner,
+                                 json={"action":"approve","starts_on":inbox["today"]})
+    assert approval.status_code == 200, approval.text
+    member_id = approval.json()["member_id"]
+    memberships = (await client.get("/api/v1/memberships",headers=owner,params={"member_id":member_id})).json()
+    assert memberships[0]["price_minor"] == 299900
+    assert memberships[0]["joining_fee_minor"] == 0
+
+
+@pytest.mark.asyncio
+async def test_class_updates_preserve_bookings_and_cancelled_history(service):
+    _, client = service
+    owner = auth(await login(client,"owner",tenant="elite-fitness"))
+    member = auth(await login(client,"customer",tenant="elite-fitness"))
+    root = "/api/v1/classes"
+    values = {"title":"Capacity test","instructor":"Jordan","starts_at":(now()+timedelta(days=7)).isoformat(),"capacity":4}
+    created = await client.post(root,headers=owner,json=values)
+    assert created.status_code == 201, created.text
+    endpoint = root+"/"+created.json()["id"]
+    booked = await client.post(endpoint+"/booking",headers=member)
+    assert booked.status_code == 200
+    change = {**values,"capacity":2,"version":booked.json()["version"]}
+    assert (await client.patch(endpoint,headers=member,json=change)).status_code == 403
+    assert (await client.patch(endpoint,headers=owner,json={**change,"version":created.json()["version"]})).status_code == 409
+    edited = await client.patch(endpoint,headers=owner,json=change)
+    assert edited.json()["booked_count"] == 1
+    assert edited.json()["capacity"] == 2
+    cancelled = await client.post(endpoint+"/cancel",headers=owner,
+                                  json={"version":edited.json()["version"],"reason":"Instructor unavailable"})
+    assert cancelled.json()["cancellation_reason"] == "Instructor unavailable"
+    assert (await client.post(endpoint+"/booking",headers=member)).status_code == 409
+    records = (await client.get(root,headers=member)).json()
+    saved = next(row for row in records if row["id"] == created.json()["id"])
+    assert saved["is_booked"] and saved["cancelled_at"]
 
 
 @pytest.mark.asyncio
@@ -253,15 +686,27 @@ async def test_concurrent_booking_stock_and_payment_retry(service):
     a,b = await asyncio.gather(*[client.post(url,headers=owner,json={"delta":-1,"reason":"sale","idempotency_key":key})
                                 for key in ["stock-a","stock-b"]])
     assert sorted([a.status_code,b.status_code]) == [200,409]
-    order = await client.post("/api/v1/payments/orders",headers=customer,json={"plan_id":"monthly"})
+    plan = await app.state.store.get("membership_plans","elite-fitness","monthly")
+    fee = 2500
+    updated = await client.patch("/api/v1/membership-plans/monthly",headers=owner,json={
+        "name":plan["name"],"price_minor":plan["price_minor"],"joining_fee_minor":fee,"version":plan["version"],
+    })
+    assert updated.status_code == 200, updated.text
+    stale = await client.post("/api/v1/payments/orders",headers=customer,
+                              json={"plan_id":"monthly","quote_minor":plan["price_minor"]})
+    assert stale.status_code == 409
+    total = plan["price_minor"]+fee
+    order = await client.post("/api/v1/payments/orders",headers=customer,json={"plan_id":"monthly","quote_minor":total})
     assert order.status_code == 201, order.text
+    assert order.json()["amount_minor"] == total
     capture = "/api/v1/payments/mock/"+order.json()["order_id"]+"/capture"
     results = await asyncio.gather(client.post(capture,headers=customer),client.post(capture,headers=customer))
     assert all(response.status_code == 200 for response in results)
     entries = await app.state.store.find("payments","elite-fitness",id=order.json()["order_id"])
-    assert len(entries) == 1
+    assert len(entries) == 1 and entries[0]["amount_minor"] == total
     terms = await app.state.store.get("memberships","elite-fitness","maya")
-    assert sum(row["id"] == order.json()["order_id"] for row in terms["records"]) == 1
+    issued = [row for row in terms["records"] if row["id"] == order.json()["order_id"]]
+    assert len(issued) == 1 and issued[0]["price_minor"] == plan["price_minor"] and issued[0]["joining_fee_minor"] == fee
     assert (await client.post("/api/v1/payments/webhooks/razorpay",headers=customer,json={})).status_code == 404
 
 
@@ -280,6 +725,8 @@ async def test_renewal_delivery_idempotency(service):
     notifications = await client.get("/api/v1/notifications",headers=customer)
     assert notifications.status_code == 200
     assert len(notifications.json()) == 1
+    assert (await client.post("/api/v1/notifications/read-all",headers=customer)).json() == {"read_count":1}
+    assert (await client.post("/api/v1/notifications/read-all",headers=customer)).json() == {"read_count":0}
     assert (await client.post("/api/v1/notifications/"+notifications.json()[0]["id"]+"/read",headers=customer)).status_code == 200
 
 

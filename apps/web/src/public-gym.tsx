@@ -1,13 +1,15 @@
-import {ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, CircleCheck, MapPin, Search} from 'lucide-react';
+import {Activity, ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, CalendarDays, Check, CircleCheck, ClipboardList,
+  Dumbbell, HeartPulse, MapPin, ScanLine, Search, TrendingUp, UserRound, Utensils} from 'lucide-react';
 import {useState} from 'react';
-import type {FormEvent} from 'react';
+import type {CSSProperties,FormEvent} from 'react';
 import {ApiError, checkoutRequestId, publicGymPath, workspaceCodePattern} from '@formline/api-client';
 import type {PublicCheckoutInput, PublicGymCatalogue, PublicGymPlan} from '@formline/shared-types';
 import {business} from '@formline/shared-types/branding';
 import {fitnessZoneFlyer} from '@formline/shared-types/fitness-zone';
-import {groupPlans, planTerm} from '@formline/shared-types/plans';
+import {comparePlanPrice, groupPlans, planTerm} from '@formline/shared-types/plans';
 import {api} from './state';
 import {ErrorState, FormDialog, Loading, money, useData} from './ui';
+import {PaginatedList} from './pagination';
 
 export function usePublicGym(code?: string) {
   const query = useData<PublicGymCatalogue>(code && workspaceCodePattern.test(code) ? publicGymPath(code) : null);
@@ -52,13 +54,22 @@ export function MembershipCatalogue({code, query}: {code?: string; query: Return
   const askForRates = isBusiness && (!gym || !gym.plans.length);
   const unavailable = !!code && (!workspaceCodePattern.test(code) ||
     (query.error instanceof ApiError && query.error.status === 404));
+  const [compareTerm,setCompareTerm] = useState('');
+  const [selected,setSelected] = useState<Record<string,string>>({});
+  const [location,setLocation] = useState(() => new URLSearchParams(window.location.search).get('branch') ?? '');
+  const groups = groupPlans(gym?.plans ?? []);
+  const terms = [...new Set((gym?.plans ?? []).slice().sort((a,b) => a.duration_days-b.duration_days).map(planTerm))];
+  const shown = groups.filter(group => !compareTerm || group.options.some(plan => planTerm(plan) === compareTerm));
+  const branch = gym?.branches.find(item => item.id === location);
+  const canRequest = gym?.checkout_available && !!gym.branches.length;
 
   return <>
     <section id="memberships" tabIndex={-1} className="entry-catalogue" aria-labelledby="memberships-title">
       <div className="entry-catalogue-intro">
         <h2 id="memberships-title">Membership plans</h2>
         <p>{askForRates ? 'Contact Fitness Zone Attili for current membership options and prices.'
-          : gym ? 'Compare plans and prices at ' + gym.name + '.' : 'Enter your gym’s workspace code to see its plans and prices.'}</p>
+          : gym ? 'Compare what’s included, choose a duration, and see the full price before you request a membership.'
+            : 'Enter your gym’s workspace code to see its plans and prices.'}</p>
       </div>
       {query.isLoading && !query.usingFlyer && <Loading/>}
       {unavailable && !query.usingFlyer && <p role="status" className="entry-empty">There’s no public catalogue for this workspace code.</p>}
@@ -67,43 +78,102 @@ export function MembershipCatalogue({code, query}: {code?: string; query: Return
         Ask about pricing on Instagram<ArrowUpRight size={16}/>
       </a>}
       {(!code || (unavailable && !isBusiness)) && <GymLookup/>}
-      {gym && (gym.plans.length ? <div className="entry-plan-grid">
-        {groupPlans(gym.plans).map(({key,title,options}) => <PlanCard key={key} title={title} options={options} gym={gym} code={code!}/>)}
-      </div> : !isBusiness && <p className="entry-empty">This gym hasn’t published any membership plans yet.</p>)}
+      {gym && (gym.plans.length ? <>
+        {(terms.length > 1 || gym.branches.length > 1) && <div className="catalogue-controls">
+          {terms.length > 1 && <div className="catalogue-terms" role="group" aria-label="Compare plans by duration">
+            <CalendarClock size={18} aria-hidden="true"/>
+            <button type="button" aria-pressed={!compareTerm} onClick={() => {setCompareTerm('');setSelected({});}}>All durations</button>
+            {terms.map(term => <button key={term} type="button" aria-pressed={compareTerm===term}
+              onClick={() => setCompareTerm(term)}>{term}</button>)}
+          </div>}
+          {gym.branches.length > 1 && <label className="catalogue-location"><MapPin size={17} aria-hidden="true"/>
+            <span>Training location</span><select value={branch?.id ?? ''} onChange={event => setLocation(event.target.value)}>
+              <option value="">Choose at checkout</option>{gym.branches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>}
+        </div>}
+        <PaginatedList key={compareTerm} items={shown} pageSize={9} label="Public membership plans">
+          {items => <div className="entry-plan-grid">{items.map(({key,title,options},index) => <PlanCard key={key} title={title} options={options} gym={gym} code={code!} index={index}
+            branch={branch?.id} active={compareTerm ? options.find(plan => planTerm(plan) === compareTerm)?.id : selected[key]}
+            choose={plan => {setCompareTerm('');setSelected(current => ({...current,[key]:plan}));}}/>)}</div>}
+        </PaginatedList>
+        {canRequest && <div className="catalogue-next">
+          <ClipboardList size={19} aria-hidden="true"/>
+          <p><strong>How to join</strong> Select a plan and send your details. The gym reviews the request and confirms your start date.</p>
+        </div>}
+      </> : !isBusiness && <p className="entry-empty">This gym hasn’t published any membership plans yet.</p>)}
       {isBusiness && <details className="entry-other-gym">
         <summary>Find another gym</summary>
         <GymLookup/>
       </details>}
     </section>
-    {!!gym?.branches.length && <section className="entry-locations" aria-labelledby="locations-title">
+    {!!gym?.branches.length && <section id="locations" className="entry-locations" aria-labelledby="locations-title">
       <h2 id="locations-title">Gym locations</h2>
-      <ul>{gym.branches.map(branch => <li key={branch.id}><MapPin size={17} aria-hidden="true"/>{branch.name}</li>)}</ul>
+      <ul>{gym.branches.map(item => <li key={item.id}><a href="#memberships" onClick={() => setLocation(item.id)}>
+        <MapPin size={20} aria-hidden="true"/>{item.name}<ArrowUpRight size={15} aria-hidden="true"/>
+      </a></li>)}</ul>
     </section>}
   </>;
 }
 
-function PlanCard({title, options, gym, code}: {
-  title: string; options: PublicGymPlan[]; gym: PublicGymCatalogue; code: string;
+function PlanCard({title,options,gym,code,index,active,branch,choose}: {
+  title:string;options:PublicGymPlan[];gym:PublicGymCatalogue;code:string;index:number;active?:string;branch?:string;choose:(id:string)=>void;
 }) {
-  const [selected, setSelected] = useState(options[0].id);
-  const plan = options.find(option => option.id === selected) ?? options[0];
-  return <article className="entry-plan" aria-label={title}>
-    <h3>{title}</h3>
+  const plan = options.find(option => option.id === active) ?? options[0];
+  const {perMonthMinor,savingsMinor} = comparePlanPrice(plan,options);
+  const family = title.toLowerCase();
+  const coaching = /personal training|coaching/.test(family);
+  const cardio = family.includes('cardio');
+  const Icon = coaching ? UserRound : cardio ? HeartPulse : Dumbbell;
+  const checkout = new URLSearchParams({gym:code,plan:plan.id,...(branch ? {branch} : {})});
+  return <article className="entry-plan" aria-label={title} data-style={coaching ? 'coaching' : cardio ? 'cardio' : 'strength'}
+    style={{'--plan-order':Math.min(index,4)} as CSSProperties}>
+    <div className="entry-plan-head"><span className="entry-plan-icon"><Icon size={23} aria-hidden="true"/></span><h3>{title}</h3></div>
     {plan.description && <p className="entry-plan-description">{plan.description}</p>}
     <div className="entry-plan-options" role="group" aria-label={title + ' duration'}>
       {options.length > 1 ? options.map(option => <button key={option.id} type="button" aria-pressed={option.id === plan.id}
-        onClick={() => setSelected(option.id)}>{planTerm(option)}</button>) :
+        onClick={() => choose(option.id)}>{planTerm(option)}</button>) :
         <span className="entry-plan-duration"><CalendarDays size={15} aria-hidden="true"/>{planTerm(plan)}</span>}
     </div>
     <div aria-live="polite" className="entry-plan-totals">
-      <p className="entry-plan-price">{money(plan.price_minor, gym.currency)}</p>
-      {plan.joining_fee_minor > 0 && <p className="entry-joining-fee">+ {money(plan.joining_fee_minor, gym.currency)} joining fee</p>}
+      <div key={plan.id} className="entry-plan-price-change">
+        <div className="entry-plan-price-line"><p className="entry-plan-price">{money(plan.price_minor,gym.currency)}</p><span>for {planTerm(plan)}</span></div>
+        {perMonthMinor !== null && <p className="entry-plan-math">{money(perMonthMinor,gym.currency)} per month equivalent</p>}
+        {savingsMinor > 0 && <p className="entry-plan-savings"><Check size={14} aria-hidden="true"/>Save {money(savingsMinor,gym.currency)} compared with monthly plan fees</p>}
+        {plan.joining_fee_minor > 0 && <p className="entry-joining-fee">+ {money(plan.joining_fee_minor,gym.currency)} joining fee · {money(plan.price_minor+plan.joining_fee_minor,gym.currency)} total</p>}
+      </div>
     </div>
+    {!!plan.highlights?.length && <ul className="entry-plan-inclusions" aria-label="Included in this plan">{plan.highlights.map((highlight,i) =>
+      <li key={highlight+i}><Check size={16} aria-hidden="true"/>{highlight}</li>)}</ul>}
     {gym.checkout_available && gym.branches.length > 0 && <a className="entry-button entry-primary"
-      href={'/?gym=' + encodeURIComponent(code) + '&plan=' + encodeURIComponent(plan.id) + '#checkout'}>
+      href={'/?'+checkout+'#checkout'}>
       Select plan<ArrowRight size={16}/>
     </a>}
   </article>;
+}
+
+const publicMemberTools = {
+  qr:{icon:ScanLine,title:'QR gym check-in',detail:'Scan at the gym and review your visits.'},
+  workouts:{icon:Dumbbell,title:'Assigned workouts',detail:'Open your trainer’s routines and log completed sessions.'},
+  nutrition:{icon:Utensils,title:'Meal plans',detail:'See your assigned meals and track what you complete.'},
+  progress:{icon:TrendingUp,title:'Progress tracking',detail:'Record measurements and see changes over time.'},
+  classes:{icon:CalendarDays,title:'Class booking',detail:'See upcoming group classes and available places.'},
+  trainers:{icon:CalendarClock,title:'Training appointments',detail:'Book available sessions with a trainer.'},
+  wellness:{icon:Activity,title:'Wellness journal',detail:'Keep a record of meals, water, sleep, and notes.'},
+};
+
+export function PublicMemberTools({gym,signInLink}: {gym:PublicGymCatalogue;signInLink:string}) {
+  const available = Object.entries(publicMemberTools).filter(([feature]) => gym.member_features?.includes(feature));
+  if (!available.length) return null;
+  return <section id="member-tools" className="public-member-tools" aria-labelledby="member-tools-title">
+    <div className="member-tools-head"><div><h2 id="member-tools-title">Your member workspace</h2>
+      <p>Tools available at {gym.name} with a member account.</p></div>
+      <a className="entry-button entry-outline" href={signInLink}>Member sign-in<ArrowUpRight size={16}/></a>
+    </div>
+    <div className="member-tools-grid">{available.map(([id,{icon:Icon,title,detail}]) => <article key={id}>
+      <Icon size={22} aria-hidden="true"/><div><h3>{title}</h3><p>{detail}</p></div>
+    </article>)}</div>
+  </section>;
 }
 
 export function MembershipCheckout({code, planId, query}: {
@@ -111,19 +181,21 @@ export function MembershipCheckout({code, planId, query}: {
 }) {
   const gym = query.data;
   const plan = gym?.plans.find(option => option.id === planId);
-  const back = '/?gym=' + encodeURIComponent(code) + '#memberships';
+  const requestedBranch = new URLSearchParams(window.location.search).get('branch');
+  const branch = gym?.branches.find(item => item.id === requestedBranch)?.id;
+  const back = '/?'+new URLSearchParams({gym:code,...(branch ? {branch} : {})})+'#memberships';
   return <main id="checkout" className="entry-main entry-checkout">
     <a className="entry-text-link" href={back}><ArrowLeft size={16}/>Back to membership plans</a>
     <h1>Membership checkout</h1>
-    {gym?.checkout_available && plan && gym.branches.length ? <CheckoutForm code={code} gym={gym} plan={plan}
+    {gym?.checkout_available && plan && gym.branches.length ? <CheckoutForm code={code} gym={gym} plan={plan} branch={branch}
       canSubmit={!query.usingFlyer} offline={query.usingFlyer && !!query.error} refresh={() => {void query.refetch();}}/> :
       query.isLoading ? <Loading/> : query.error ? <ErrorState error={query.error} retry={() => query.refetch()}/> :
         <p role="status" className="entry-empty">This membership plan is unavailable.</p>}
   </main>;
 }
 
-function CheckoutForm({code, gym, plan, refresh, canSubmit, offline}: {
-  code: string; gym: PublicGymCatalogue; plan: PublicGymPlan; refresh: () => void; canSubmit: boolean; offline: boolean;
+function CheckoutForm({code,gym,plan,branch,refresh,canSubmit,offline}: {
+  code:string;gym:PublicGymCatalogue;plan:PublicGymPlan;branch?:string;refresh:()=>void;canSubmit:boolean;offline:boolean;
 }) {
   const [requestId] = useState(checkoutRequestId);
   const [reference, setReference] = useState('');
@@ -178,7 +250,7 @@ function CheckoutForm({code, gym, plan, refresh, canSubmit, offline}: {
         <form onSubmit={submit}>
           <label>Full name<input required name="name" autoComplete="name" maxLength={120}/></label>
           <label>Email or phone<input required name="contact" maxLength={120}/></label>
-          <label>Gym location<select name="branch_id" required defaultValue={gym.branches.length === 1 ? gym.branches[0].id : ''}>
+          <label>Gym location<select name="branch_id" required defaultValue={branch ?? (gym.branches.length === 1 ? gym.branches[0].id : '')}>
             {gym.branches.length > 1 && <option value="">Choose a location</option>}
             {gym.branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
           </select></label>

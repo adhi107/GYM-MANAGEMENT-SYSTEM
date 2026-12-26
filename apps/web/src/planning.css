@@ -1,0 +1,132 @@
+.planning-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .65rem;
+  margin-block: .9rem 1.25rem;
+}
+.planning-stats > div {
+  display: grid;
+  align-content: start;
+  gap: .25rem;
+  padding: clamp(.65rem, 2vw, 1.15rem);
+  border: 1px solid var(--border);
+  border-top-color: color-mix(in srgb, var(--tenant-accent) 45%, var(--border));
+  border-radius: 14px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tenant-accent) 9%, var(--raised)), var(--raised) 75%);
+}
+.planning-stats strong { font-size: clamp(1.5rem, 4vw, 2.25rem); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.planning-stats span, .meal-dates small, .member-selection-count { color: var(--muted); font-size: .8rem; }
+.planning-days, .planning-day, .planning-template, .meal-entry { display: grid; gap: .8rem; align-content: start; min-width: 0; }
+.planning-day { padding-block: .9rem; border-bottom: 1px solid var(--border); }
+.planning-day:last-child { border-bottom: 0; }
+.planning-day :is(h3,p), .planning-template :is(h3,p), .meal-entry :is(h3,p) { margin: 0; }
+.planning-day .tile, .planning-template { overflow-wrap: anywhere; }
+.planning-day .feature-row { padding: 0; border: 0; }
+.nutrition-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) repeat(2, minmax(0, 1fr));
+}
+.nutrition-filters > label { min-width: 0; }
+.nutrition-search { position: relative; display: block; }
+.nutrition-search svg { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+.nutrition-search input { padding-left: 36px; }
+.nutrition-grid { grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+.planning-template {
+  grid-template-rows: auto auto 1fr auto auto;
+  padding: clamp(.9rem, 2vw, 1.3rem);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--tenant-accent) 5%, var(--surface)), var(--surface) 70%);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.planning-template > :is(h3,p,.nutrition-card-head,.nutrition-card-facts,.nutrition-card-actions) { width: 100%; }
+.planning-template:is(:hover,:focus-within) {
+  border-color: color-mix(in srgb, var(--tenant-accent) 48%, var(--border));
+  box-shadow: 0 10px 32px #0002;
+}
+.nutrition-card-head, .nutrition-card-title { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0; }
+.nutrition-cycle {
+  border: 1px solid color-mix(in srgb, var(--tenant-accent) 26%, var(--border));
+  border-radius: 2rem;
+  background: color-mix(in srgb, var(--tenant-accent) 10%, var(--surface));
+  padding: .3rem .7rem;
+  color: var(--text);
+  font-size: .75rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.nutrition-card-title {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.nutrition-card-title svg { flex: 0 0 auto; color: var(--muted); }
+.nutrition-card-title:hover svg { color: var(--text); }
+.nutrition-card-facts { display: flex; flex-wrap: wrap; gap: .55rem 1rem; border-block: 1px solid var(--border); padding-block: .65rem; }
+.nutrition-card-facts span { display: inline-flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .82rem; }
+.nutrition-card-actions .button { min-height: 39px; }
+.meal-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+  gap: .5rem;
+  margin-block: .9rem;
+}
+.meal-dates small { flex-basis: 100%; text-align: left; }
+.meal-dates button { display: flex; flex-wrap: wrap; justify-content: flex-start; text-align: left; }
+.meal-dates button[aria-pressed='true'] { border-color: var(--tenant-accent); }
+.nutrition-schedule-panel > :is(.planning-stats,.meal-dates,.planning-days) { margin-inline: clamp(12px,2vw,17px); }
+.nutrient-assignment { flex-wrap: wrap; gap: .65rem; }
+.member-picker {
+  display: grid;
+  gap: .7rem;
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+  margin: 0;
+}
+.member-picker legend { padding-inline: .4rem; font-weight: 700; }
+.member-picker-bar { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.member-picker-bar label { flex: 1 1 10rem; }
+.member-picker .assignment-options { max-height: 15rem; overflow-y: auto; }
+.class-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  width: fit-content;
+  padding: .45rem .65rem;
+  border: 1px solid color-mix(in srgb, var(--tenant-accent) 45%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tenant-accent) 9%, var(--raised));
+  font-size: .78rem;
+}
+.class-countdown strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.class-roster { padding: .75rem 0; border-block: 1px solid var(--border); }
+.class-roster summary { cursor: pointer; font-weight: 700; }
+.training-progress { width: 100%; height: .65rem; accent-color: var(--tenant-accent); }
+.workout-checklist { display: grid; gap: .4rem; list-style: none; padding: 0; margin: 0; }
+.workout-checklist .checkbox { padding: .5rem; border-radius: 8px; background: var(--raised); }
+.workout-checklist .checkbox input { flex: 0 0 auto; }
+.workout-checklist .checkbox small { color: var(--muted); display: block; }
+.record-pagination { gap: .65rem 1rem; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
+.record-pagination .page-range { margin-right: auto; font-variant-numeric: tabular-nums; }
+.record-pagination label, .pagination-arrows { display: flex; align-items: center; gap: .45rem; }
+.record-pagination select { width: auto; min-height: 36px; padding-block: .25rem; }
+.pagination-arrows .button { min-width: 38px; padding-inline: .45rem; }
+.pagination-arrows span { min-width: 3.25rem; text-align: center; margin: 0; font-variant-numeric: tabular-nums; }
+.entry-catalogue > .record-pagination { grid-column: 1 / -1; }
+.inbox-button { position: relative; }
+.inbox-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--tenant-accent); }
+@media (max-width: 625px) {
+  .meal-dates { grid-template-columns: repeat(auto-fit, minmax(min(6.5rem, 100%), 1fr)); }
+  .planning-stats span { font-size: .75rem; }
+  .nutrition-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nutrition-filters > label:first-child { grid-column: 1 / -1; }
+  .nutrition-card-actions .button { min-height: 44px; }
+  .pagination-arrows .button { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .planning-template { transition: none; }
+}

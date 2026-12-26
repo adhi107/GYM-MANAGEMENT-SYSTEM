@@ -9,7 +9,7 @@ from .store import PLATFORM, Store
 
 FEATURES = {
     "members": "Members", "memberships": "Memberships", "attendance": "Attendance",
-    "progress": "Progress tracking", "workouts": "Workouts", "classes": "Classes",
+    "progress": "Progress tracking", "workouts": "Workouts", "nutrition": "Nutrition", "classes": "Classes",
     "trainers": "Training", "finance": "Finance", "payments": "Online payments",
     "inventory": "Inventory", "equipment": "Equipment", "crm": "Lead management",
     "lockers": "Lockers", "payroll": "Payroll", "notifications": "Notifications",
@@ -17,7 +17,7 @@ FEATURES = {
     "public": "Public booking", "qr": "QR check-in",
 }
 DEPENDENCIES = {"qr": "attendance", "payments": "finance", "memberships": "members",
-                "progress": "members", "workouts": "members", "exports": "members"}
+                "progress": "members", "workouts": "members", "nutrition": "members", "exports": "members"}
 OWNER = {"dashboard", "settings", "manage_roles", *FEATURES}
 ROLE_PERMISSIONS = {
     "superadmin": {"platform"}, "platform_support": {"platform_read"},
@@ -25,12 +25,12 @@ ROLE_PERMISSIONS = {
     "owner": OWNER, "manager": OWNER - {"settings", "manage_roles"},
     "administrator": OWNER - {"settings", "manage_roles"},
     "receptionist": {"dashboard", "members", "memberships", "attendance", "classes", "qr"},
-    "trainer": {"dashboard", "members", "progress", "workouts", "trainers", "classes", "attendance"},
-    "coach": {"dashboard", "members", "workouts", "trainers", "classes"},
-    "nutrition": {"dashboard", "members", "wellness"},
+    "trainer": {"dashboard", "members", "progress", "workouts", "nutrition", "trainers", "classes", "attendance"},
+    "coach": {"dashboard", "members", "workouts", "nutrition", "trainers", "classes"},
+    "nutrition": {"dashboard", "members", "wellness", "nutrition"},
     "accountant": {"dashboard", "finance", "payments", "payroll"},
     "maintenance": {"dashboard", "equipment", "lockers"},
-    "customer": {"dashboard", "memberships", "attendance", "progress", "workouts", "classes",
+    "customer": {"dashboard", "memberships", "attendance", "progress", "workouts", "nutrition", "classes",
                  "trainers", "wellness", "notifications", "qr"},
 }
 for role in ("trial_member", "family_member", "corporate_member"):
@@ -38,6 +38,7 @@ for role in ("trial_member", "family_member", "corporate_member"):
 CUSTOMERS = {"customer", "trial_member", "family_member", "corporate_member"}
 COACHES = {"trainer", "coach", "nutrition"}
 FULL_MEMBER_ACCESS = {"owner", "manager", "administrator"}
+ACTIVE_MEMBER = {"active", "trial"}
 
 
 def now() -> datetime:
@@ -72,24 +73,40 @@ def deny(message: str = "Access denied"):
 
 
 async def audit(store: Store, tenant: str, actor: str, action: str, subject: str, **details):
-    await store.add("audit_logs", tenant, {
+    entry = {
         "actor_id": actor, "action": action, "subject_id": subject,
         "details": details, "created_at": stamp(),
-    })
+    }
+    if details.get("actor_workspace") == PLATFORM:
+        await store.add("audit_logs", PLATFORM, {**entry, "workspace_id": tenant})
+    if tenant != PLATFORM or details.get("actor_workspace") != PLATFORM:
+        await store.add("audit_logs", tenant, entry)
 
 
 async def entitlements(store: Store, tenant: dict) -> set[str]:
     subscription = await store.get("tenant_subscriptions", tenant["id"], "current")
-    if not subscription or tenant["status"] == "suspended":
-        return set()
-    until = subscription.get("expires_on")
-    if until and local_today(tenant) > date.fromisoformat(until) + timedelta(days=subscription["grace_days"]):
+    if not subscription or not subscription_available(tenant, subscription):
         return set()
     plan = await store.get("platform_plans", PLATFORM, subscription["plan_id"])
+    overrides = await store.find("tenant_feature_overrides", tenant["id"])
+    return resolve_modules(tenant, plan, overrides)
+
+
+def subscription_available(tenant, subscription):
+    if not subscription or tenant["status"] not in {"active", "trial"}:
+        return False
+    until = subscription.get("expires_on")
+    return not until or local_today(tenant) <= date.fromisoformat(until) + timedelta(days=subscription["grace_days"])
+
+
+def resolve_modules(tenant, plan, overrides):
+    if plan and plan.get("workspace_id") not in {None, tenant["id"]}:
+        plan = None
     enabled = set(plan["features"]) if plan else set()
-    for override in await store.find("tenant_feature_overrides", tenant["id"]):
+    today = local_today(tenant).isoformat()
+    for override in overrides:
         expiry = override.get("expires_on")
-        if expiry and local_today(tenant) > date.fromisoformat(expiry):
+        if expiry and today > expiry:
             continue
         if override["enabled"]:
             enabled.add(override["id"])
@@ -167,6 +184,12 @@ class PlatformPlan(Input):
     member_limit: int = Field(gt=0, le=10_000_000)
     branch_limit: int = Field(gt=0, le=100_000)
     retired: bool = False
+    workspace_id: Identifier | None = None
+
+
+def tenant_logo_url(tenant):
+    asset = tenant.get("logo_id")
+    return f'/api/v1/public/{tenant["slug"]}/logo/{asset}' if asset else None
 
 
 class MemberInput(Input):
@@ -203,6 +226,22 @@ class GymPlan(Input):
     price_minor: Money
     joining_fee_minor: Money = 0
     description: str = Field(default="", max_length=400)
+    collection: Label | None = None
+    highlights: list[Label] = Field(default_factory=list, max_length=6)
+
+
+class PlanPresentation(Input):
+    collection: Label | None = None
+    description: str = Field(default="", max_length=400)
+    highlights: list[Label] = Field(default_factory=list, max_length=6)
+
+
+class PlanUpdate(PlanPresentation):
+    name: Label
+    price_minor: Money
+    joining_fee_minor: Money
+    retired: bool = False
+    version: int = Field(ge=1)
 
 
 class MembershipInput(Input):
@@ -266,15 +305,31 @@ class ExpenseInput(Input):
     branch_id: Identifier = "main"
     amount_minor: PositiveMoney
     incurred_on: date | None = None
+    vendor: str = Field(default="", max_length=120)
+    reference: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=400)
     idempotency_key: Identifier
 
 
-class ClassInput(Input):
+class ExpenseCorrection(Input):
+    description: Label
+    category: Label
+    amount_minor: PositiveMoney
+    incurred_on: date
+    vendor: str = Field(default="", max_length=120)
+    reference: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=400)
+    reason: Label
+    version: int = Field(ge=1)
+
+
+class ClassDetails(Input):
     title: Label
-    branch_id: Identifier = "main"
     instructor: Label
     starts_at: datetime
     capacity: int = Field(ge=1, le=500)
+    duration_minutes: int = Field(default=60, ge=5, le=480)
+    reminder_minutes: int = Field(default=30, ge=0, le=1440)
 
     @field_validator("starts_at")
     @classmethod
@@ -282,6 +337,22 @@ class ClassInput(Input):
         if value.utcoffset() is None:
             raise ValueError("Include a timezone offset")
         return value
+
+
+class ClassInput(ClassDetails):
+    branch_id: Identifier = "main"
+    member_ids: list[Identifier] = Field(default_factory=list, max_length=500)
+    private: bool = False
+    request_id: Identifier | None = None
+
+
+class ClassUpdate(ClassDetails):
+    version: int = Field(ge=1)
+
+
+class ClassCancellation(Input):
+    reason: Label
+    version: int = Field(ge=1)
 
 
 class RoleInput(Input):

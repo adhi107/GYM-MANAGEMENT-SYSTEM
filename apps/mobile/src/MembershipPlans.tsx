@@ -4,8 +4,9 @@ import {ApiError, checkoutRequestId, publicGymPath} from '@formline/api-client';
 import type {PublicCheckoutInput, PublicGymCatalogue, PublicGymPlan} from '@formline/shared-types';
 import {business} from '@formline/shared-types/branding';
 import {fitnessZoneFlyer} from '@formline/shared-types/fitness-zone';
-import {groupPlans, planTerm} from '@formline/shared-types/plans';
+import {comparePlanPrice, groupPlans, planTerm} from '@formline/shared-types/plans';
 import {api} from './client';
+import {PaginatedList} from './Pagination';
 
 type Colours = {accent: string; border: string; muted: string; panel: string; text: string};
 const price = (amount: number, currency: string) => new Intl.NumberFormat('en-IN', {
@@ -51,8 +52,10 @@ export default function MembershipPlans({code, colors, titleFont}: {
       <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.action}>
         <Text style={{color:colors.text,fontWeight:'700'}}>Try again</Text>
       </Pressable>
-    </> : catalogue?.plans.length ? groupPlans(catalogue.plans).map(({key,title,options}) => <PlanCard key={key} title={title} options={options}
-      gym={catalogue} colors={colors} titleFont={titleFont} choose={setChosen}/>) : isBusiness ? <>
+    </> : catalogue?.plans.length ? <PaginatedList items={groupPlans(catalogue.plans)} colors={colors} size={8}>
+      {items => items.map(({key,title,options}) => <PlanCard key={key} title={title} options={options}
+        gym={catalogue} colors={colors} titleFont={titleFont} choose={setChosen}/>)}
+    </PaginatedList> : isBusiness ? <>
       <Text style={{color:colors.muted}}>Contact Fitness Zone Attili for current membership options and prices.</Text>
       <Pressable accessibilityRole="link" style={styles.action} onPress={() => {
         setLinkError(false);
@@ -69,6 +72,7 @@ function PlanCard({title, options, gym, colors, titleFont, choose}: {
 }) {
   const [selected, setSelected] = useState(options[0].id);
   const plan = options.find(option => option.id === selected) ?? options[0];
+  const {perMonthMinor,savingsMinor} = comparePlanPrice(plan,options);
   return <View style={[styles.plan,{backgroundColor:colors.panel,borderColor:colors.border}]}>
     <Text accessibilityRole="header" style={[styles.name,{color:colors.text,fontFamily:titleFont}]}>{title}</Text>
     {!!plan.description && <Text style={{color:colors.muted}}>{plan.description}</Text>}
@@ -77,7 +81,10 @@ function PlanCard({title, options, gym, colors, titleFont, choose}: {
       style={[styles.option,{borderColor:option.id === plan.id ? colors.accent : colors.border}]}>
       <Text style={{color:colors.text}}>{planTerm(option)}</Text></Pressable>)}</View>
     <Text style={[styles.price,{color:colors.text,fontFamily:titleFont}]}>{price(plan.price_minor,gym.currency)}</Text>
+    {perMonthMinor !== null && <Text style={{color:colors.muted}}>{price(perMonthMinor,gym.currency)} per month equivalent</Text>}
+    {savingsMinor > 0 && <Text style={{color:colors.text}}>Save {price(savingsMinor,gym.currency)} compared with monthly plan fees</Text>}
     {plan.joining_fee_minor > 0 && <Text style={{color:colors.muted}}>+ {price(plan.joining_fee_minor,gym.currency)} joining fee</Text>}
+    {plan.highlights?.map((highlight,index) => <Text key={highlight+index} style={{color:colors.text}}>✓ {highlight}</Text>)}
     {gym.checkout_available && gym.branches.length > 0 && <Pressable accessibilityRole="button" onPress={() => choose(plan.id)}
       style={[styles.primary,{backgroundColor:colors.accent}]}><Text style={styles.primaryText}>Select plan</Text></Pressable>}
   </View>;

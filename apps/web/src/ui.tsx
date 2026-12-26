@@ -1,9 +1,10 @@
-import {useEffect, useRef, useState} from 'react';
+import {Children,useEffect, useId, useRef, useState} from 'react';
 import type {FormEvent, ReactNode} from 'react';
 import {AlertCircle, ArrowDownToLine, ArrowRight, CircleCheck, Inbox, X} from 'lucide-react';
 import {business} from '@formline/shared-types/branding';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {api, showError, useApp} from './state';
+import {PaginatedList} from './pagination';
 
 export function useData<T>(path: string | null, poll?: number, retain = false) {
   const session = useApp(state => state.session);
@@ -32,10 +33,20 @@ export function minutes(seconds: number) {
   return whole >= 60 ? Math.floor(whole / 60) + 'h ' + whole % 60 + 'm' : whole + ' min';
 }
 
-export function Brand({href = '#overview'}: {href?: string} = {}) {
-  return <a href={href} className="brand" aria-label={business.name + ' home'}>
-    <img src="/fitness-zone-attili-logo.jpg" width="38" height="38" alt=""/>
-    <span>Fitness Zone<small>ATTILI</small></span>
+type GymBrand = {name:string;slug?:string;logo_url?:string|null};
+
+export function GymMark({gym,size = 38}: {gym:GymBrand;size?:number}) {
+  const [unavailable,setUnavailable] = useState<string>();
+  const logo = gym.logo_url || (gym.slug === business.code ? '/fitness-zone-attili-logo.jpg' : null);
+  return logo && logo !== unavailable ? <img className="gym-mark" src={logo} width={size} height={size} alt=""
+    onError={() => setUnavailable(logo)}/> : <Avatar name={gym.name} size={size}/>;
+}
+
+export function Brand({href = '#overview',gym = {name:business.name,slug:business.code}}: {href?:string;gym?:GymBrand} = {}) {
+  const fitnessZone = gym.slug === business.code && gym.name === business.name;
+  return <a href={href} className="brand" aria-label={gym.name + ' home'} title={gym.name}>
+    <GymMark gym={gym}/>
+    <span>{fitnessZone ? <>Fitness Zone<small>ATTILI</small></> : gym.name}</span>
   </a>;
 }
 
@@ -83,20 +94,28 @@ export function DownloadButton({onClick, children}: {onClick: () => void; childr
   return <button className="button secondary" onClick={onClick}><ArrowDownToLine size={16}/>{children}</button>;
 }
 
-export function Table({headers, children}: {headers: string[]; children: ReactNode}) {
-  return <div className="table-wrap"><table><thead><tr>{headers.map((h, i) => <th scope="col" key={i}>{h}</th>)}</tr></thead>
-    <tbody>{children}</tbody></table></div>;
+export function Table({headers, children, paginate = true, pageKey, label}: {
+  headers:string[];children:ReactNode;paginate?:boolean;pageKey?:string;label?:string;
+}) {
+  const render = (rows:ReactNode) => <div className="table-wrap"><table><thead><tr>
+    {headers.map((h, i) => <th scope="col" key={i}>{h}</th>)}</tr></thead><tbody>{rows}</tbody></table></div>;
+  return paginate ? <PaginatedList key={pageKey} items={Children.toArray(children)} label={label} changeSize>
+    {render}</PaginatedList> : render(children);
 }
 
-export function Dialog({title, onClose, children}: {title: string; onClose: () => void; children: ReactNode}) {
+export function Dialog({title,onClose,children,className,id,closeOnBackdrop}: {
+  title:string;onClose:()=>void;children:ReactNode;className?:string;id?:string;closeOnBackdrop?:boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
     return () => element?.close();
   }, []);
-  return <dialog ref={ref} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="dialog-title">
-    <div className="dialog-head"><h2 id="dialog-title">{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={20}/></button></div>
+  return <dialog ref={ref} id={id} className={className} onCancel={event => { event.preventDefault(); onClose(); }}
+    onClick={closeOnBackdrop ? event => {if (event.target === event.currentTarget) onClose();} : undefined} aria-labelledby={titleId}>
+    <div className="dialog-head"><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={20}/></button></div>
     {children}
   </dialog>;
 }
@@ -106,11 +125,13 @@ export type Field = {
   optional?: boolean; initial?: string | number | boolean; placeholder?: string; min?: number; max?: number; step?: string; hint?: string; minLength?: number;
 };
 
-export function FormDialog({title, fields, submit, onClose, onSave}: {
+export function FormDialog({title, fields, submit, onClose, onSave, preview}: {
   title: string; fields: Field[]; submit?: string; onClose: () => void; onSave: (values: Record<string, any>) => Promise<unknown>;
+  preview?: (values?: FormData) => ReactNode;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [previewValues,setPreviewValues] = useState<FormData>();
   const client = useQueryClient();
   async function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -138,7 +159,8 @@ export function FormDialog({title, fields, submit, onClose, onSave}: {
     }
   }
 
-  return <Dialog title={title} onClose={onClose}><form className="dialog-form" onSubmit={handle}>
+  return <Dialog title={title} onClose={onClose}><form className="dialog-form" onSubmit={handle}
+    onChange={preview ? event => setPreviewValues(new FormData(event.currentTarget)) : undefined}>
     <div className="form-grid">{fields.map(field => field.type === 'checkbox'
       ? <label className="checkbox form-wide" key={field.name}><input type="checkbox" name={field.name} defaultChecked={Boolean(field.initial)}/>{field.label}</label>
       : <label key={field.name} className={field.type === 'textarea' ? 'form-wide' : ''}>{field.label}
@@ -152,7 +174,7 @@ export function FormDialog({title, fields, submit, onClose, onSave}: {
             defaultValue={String(field.initial ?? '')} placeholder={field.placeholder}/>}
         {field.hint && <small>{field.hint}</small>}
       </label>)}</div>
-    {error !== null && <ErrorState error={error}/>}
+    {preview?.(previewValues)}{error !== null && <ErrorState error={error}/>}
     <div className="dialog-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button>
       <button type="submit" disabled={saving} className="button primary">{saving ? 'Saving…' : submit || 'Save changes'}</button></div>
   </form></Dialog>;

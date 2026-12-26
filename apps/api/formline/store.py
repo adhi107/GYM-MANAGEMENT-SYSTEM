@@ -19,12 +19,13 @@ SCOPED_COLLECTIONS = (
     "tenant_subscriptions", "feature_entitlements", "tenant_feature_overrides", "members",
     "membership_plans", "memberships", "membership_events", "attendance_sessions",
     "attendance_open", "body_measurements", "fitness_goals", "progress_photos", "exercises",
-    "workout_plans", "workout_sessions", "workout_logs", "trainers", "trainer_sessions",
+    "workout_plans", "workout_sessions", "workout_logs", "workout_templates", "workout_programs", "workout_checklists", "trainers", "trainer_sessions",
+    "nutrition_templates", "nutrition_assignments", "nutrition_logs",
     "classes", "class_bookings", "payments", "payment_orders", "invoices", "refunds", "expenses",
     "payroll", "inventory_products", "stock_movements", "suppliers", "equipment",
     "maintenance_records", "lockers", "leads", "notifications", "notification_templates",
     "consent_records", "audit_logs", "refresh_sessions", "webhook_events", "background_jobs",
-    "usage_metrics", "tenant_settings", "wellness_logs", "staff_shifts",
+    "usage_metrics", "tenant_settings", "tenant_assets", "wellness_logs", "staff_shifts",
 )
 
 
@@ -69,7 +70,8 @@ class Store:
             collection = self.db[name]
             await collection.create_index([("tenant_id", ASCENDING), ("id", ASCENDING)], unique=True)
             await collection.create_index([("tenant_id", ASCENDING), ("branch_id", ASCENDING), ("created_at", ASCENDING)])
-        for name in ("memberships", "attendance_sessions", "body_measurements", "workout_sessions", "payments"):
+        for name in ("memberships", "attendance_sessions", "body_measurements", "workout_sessions", "workout_programs", "workout_checklists",
+                     "nutrition_logs", "payments"):
             await self.db[name].create_index([("tenant_id", ASCENDING), ("member_id", ASCENDING), ("created_at", ASCENDING)])
         await self.db.refresh_sessions.create_index("purge_at", expireAfterSeconds=0)
 
@@ -133,6 +135,31 @@ class Store:
             return await self.add(name, tenant, values, key)
         except Conflict:
             return await self.get(name, tenant, key)
+
+    async def member_counts(self, tenant: str | None = None) -> list[Doc]:
+        if self.client is not None:
+            pipeline = [{"$match": {"tenant_id": tenant}}] if tenant else []
+            cursor = await self.db.members.aggregate([*pipeline, {"$group": {
+                "_id": {"tenant_id": "$tenant_id", "branch_id": "$branch_id", "status": "$status"},
+                "count": {"$sum": 1},
+            }}])
+            return [{**row["_id"], "count": row["count"]} async for row in cursor]
+        clause = " AND tenant=?" if tenant else ""
+        rows = self.sql.execute(
+            "SELECT tenant, json_extract(payload, '$.branch_id'), json_extract(payload, '$.status'), count(*) "
+            "FROM documents WHERE collection='members'" + clause + " GROUP BY 1, 2, 3",
+            (tenant,) if tenant else (),
+        )
+        return [{"tenant_id": organization, "branch_id": branch, "status": status, "count": count}
+                for organization, branch, status, count in rows]
+
+    async def delete(self, name: str, tenant: str, key: str) -> bool:
+        scope = self._identity(tenant, key)
+        if self.client is not None:
+            return bool((await self.db[name].delete_one(scope)).deleted_count)
+        with self.sql:
+            result = self.sql.execute("DELETE FROM documents WHERE collection=? AND tenant=? AND id=?", (name, tenant, key))
+        return bool(result.rowcount)
 
     async def change(self, name: str, tenant: str, key: str, apply: Callable[[Doc], Doc]) -> Doc | None:
         scope = self._identity(tenant, key)

@@ -1,11 +1,17 @@
-from fastapi import APIRouter, HTTPException, Request
+from collections import Counter, defaultdict
+from datetime import timedelta
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import Field
 
 from .auth import Current, create_user
 from .cache import invalidate_catalogue
-from .domain import (FEATURES, OWNER, ROLE_PERMISSIONS, Label, Input, OverrideInput, PlatformPlan,
+from .domain import (DEPENDENCIES, FEATURES, OWNER, ROLE_PERMISSIONS, GymPlan, Identifier, Label, Input, OverrideInput, PlanUpdate, PlatformPlan,
                      RoleInput, StaffInput, SubscriptionInput, TenantInput, TenantUpdate, audit,
-                     entitlements, missing, stamp)
+                     local_today, missing, resolve_modules, stamp, subscription_available, tenant_logo_url)
 from .fitness_zone import SLUG as FITNESS_ZONE, install_flyer_plans
+from .operations import create_membership_plan, member_update, public_plan, update_membership_plan
 from .store import PLATFORM, Conflict, Store
 
 router = APIRouter(tags=["Workspace configuration"])
@@ -19,15 +25,25 @@ async def default_plans(store: Store):
         ("enterprise", "Enterprise", 2499900, 100000, 100, list(FEATURES)),
     ]
     for key, name, price, members, branches, features in defaults:
-        await store.ensure("platform_plans", PLATFORM, key, {
+        row = await store.ensure("platform_plans", PLATFORM, key, {
             "name": name, "price_minor": price, "member_limit": members, "branch_limit": branches,
-            "features": features, "retired": False, "created_at": stamp(),
+            "features": features, "retired": False, "created_at": stamp(), "nutrition_catalogue_migrated": True,
         })
+        if not row.get("nutrition_catalogue_migrated"):
+            def enable_nutrition(old):
+                if old.get("nutrition_catalogue_migrated"):
+                    return old
+                enabled = list(old["features"])
+                if "nutrition" not in enabled and {"workouts", "wellness"}.intersection(enabled):
+                    enabled.append("nutrition")
+                return {**old, "features": enabled, "nutrition_catalogue_migrated": True}
+
+            await store.change("platform_plans", PLATFORM, key, enable_nutrition)
 
 
 async def provision(store: Store, payload: TenantInput, *, demo=False):
     plan = await store.get("platform_plans", PLATFORM, payload.plan_id)
-    if not plan or plan["retired"]:
+    if not plan or plan["retired"] or plan.get("workspace_id") not in {None, payload.slug}:
         missing("Subscription plan is unavailable")
     tenant = await store.add("tenants", PLATFORM, {
         **payload.model_dump(exclude={"owner_password", "owner_username", "owner_name", "branch_name", "plan_id"}),
@@ -50,49 +66,107 @@ def read_platform(actor: Current):
     actor.require("platform" if "platform" in actor.permissions else "platform_read")
 
 
+async def platform_tenant(actor, tenant_id):
+    tenant = await actor.store.get("tenants", PLATFORM, tenant_id)
+    if not tenant:
+        missing("Gym workspace is unavailable")
+    return tenant
+
+
+def platform_identity(row):
+    return {key: value for key, value in row.items() if key != "logo_id"} | {"logo_url": tenant_logo_url(row)}
+
+
+def count_usage(counts):
+    statuses = Counter()
+    for row in counts:
+        statuses[row["status"]] += row["count"]
+    return {"total": statuses.total(), "seats_used": statuses.total() - statuses["archived"],
+            "active": statuses["active"], "trial": statuses["trial"], "inactive": statuses["inactive"],
+            "suspended": statuses["suspended"], "archived": statuses["archived"]}
+
+
+async def tenant_access(actor, tenant, plans=None):
+    subscription = await actor.store.get("tenant_subscriptions", tenant["id"], "current")
+    plan = ((plans.get(subscription["plan_id"]) if plans is not None else
+             await actor.store.get("platform_plans", PLATFORM, subscription["plan_id"])) if subscription else None)
+    if plan and plan.get("workspace_id") not in {None, tenant["id"]}:
+        plan = None
+    overrides = await actor.store.find("tenant_feature_overrides", tenant["id"])
+    features = resolve_modules(tenant, plan, overrides) if subscription_available(tenant, subscription) else set()
+    return subscription, plan, overrides, features
+
+
+def renews_soon(tenant, subscription):
+    expires = (subscription or {}).get("expires_on")
+    today = local_today(tenant)
+    return bool(expires and today.isoformat() <= expires <= (today+timedelta(days=30)).isoformat()
+                and tenant["status"] in {"active", "trial"})
+
+
 @router.get("/platform/summary")
 async def platform_summary(actor: Current):
     read_platform(actor)
     tenants = await actor.store.find("tenants", PLATFORM)
     plans = {row["id"]: row for row in await actor.store.find("platform_plans", PLATFORM)}
-    member_count = mrr = active_subscriptions = 0
+    mrr = active_subscriptions = renewals = 0
     for tenant in tenants:
-        member_count += sum(m["status"] != "archived" for m in await actor.store.find("members", tenant["id"]))
         subscription = await actor.store.get("tenant_subscriptions", tenant["id"], "current")
-        if subscription and tenant["status"] == "active" and await entitlements(actor.store, tenant):
+        if renews_soon(tenant, subscription):
+            renewals += 1
+        if tenant["status"] == "active" and subscription_available(tenant, subscription):
             active_subscriptions += 1
             mrr += plans.get(subscription["plan_id"], {}).get("price_minor", 0)
     return {
         "tenants": len(tenants), "active": sum(t["status"] == "active" for t in tenants),
         "suspended": sum(t["status"] == "suspended" for t in tenants),
-        "trial": sum(t["status"] == "trial" for t in tenants), "members": member_count,
-        "active_subscriptions": active_subscriptions, "contracted_mrr_minor": mrr,
+        "trial": sum(t["status"] == "trial" for t in tenants),
+        "members": count_usage(await actor.store.member_counts())["seats_used"],
+        "active_subscriptions": active_subscriptions, "contracted_mrr_minor": mrr, "renewals": renewals,
     }
 
 
 @router.get("/platform/tenants")
 async def tenants(actor: Current):
     read_platform(actor)
-    return sorted(await actor.store.find("tenants", PLATFORM), key=lambda row: row["name"].casefold())
+    counts = defaultdict(list)
+    for row in await actor.store.member_counts():
+        counts[row["tenant_id"]].append(row)
+    plans = {row["id"]: row for row in await actor.store.find("platform_plans", PLATFORM)}
+    directory = []
+    for tenant in await actor.store.find("tenants", PLATFORM):
+        subscription = await actor.store.get("tenant_subscriptions", tenant["id"], "current")
+        plan = plans.get((subscription or {}).get("plan_id"))
+        directory.append({**platform_identity(tenant), "usage": count_usage(counts[tenant["id"]]),
+                          "subscription": subscription, "plan_name": (plan or {}).get("name"),
+                          "member_limit": (plan or {}).get("member_limit"),
+                          "renewal_due": renews_soon(tenant, subscription)})
+    return sorted(directory, key=lambda row: row["name"].casefold())
 
 
 @router.post("/platform/tenants", status_code=201)
 async def new_tenant(payload: TenantInput, actor: Current):
     actor.require("platform")
     result = await provision(actor.store, payload)
-    await audit(actor.store, result["id"], actor.user["id"], "tenant.created", result["id"])
-    return result
+    await audit(actor.store, result["id"], actor.user["id"], "tenant.created", result["id"], actor_workspace=actor.tenant_id)
+    return platform_identity(result)
 
 
 @router.get("/platform/tenants/{tenant_id}")
 async def tenant_detail(tenant_id: str, actor: Current):
     read_platform(actor)
-    row = await actor.store.get("tenants", PLATFORM, tenant_id)
-    if not row:
-        missing()
-    return {**row, "features": sorted(await entitlements(actor.store, row)),
-            "subscription": await actor.store.get("tenant_subscriptions", tenant_id, "current"),
-            "branches": await actor.store.find("branches", tenant_id)}
+    row = await platform_tenant(actor, tenant_id)
+    subscription, plan, overrides, features = await tenant_access(actor, row)
+    counts = await actor.store.member_counts(tenant_id)
+    branches = await actor.store.find("branches", tenant_id)
+    return {**platform_identity(row), "features": sorted(features), "subscription": subscription,
+            "plan_name": (plan or {}).get("name"), "member_limit": (plan or {}).get("member_limit"),
+            "branch_limit": (plan or {}).get("branch_limit"), "included_features": (plan or {}).get("features", []),
+            "overrides": {item["id"]: {"enabled": item["enabled"], "expires_on": item.get("expires_on")} for item in overrides},
+            "module_dependencies": DEPENDENCIES, "usage": count_usage(counts),
+            "access_available": subscription_available(row, subscription), "today": local_today(row).isoformat(),
+            "branches": [{**branch, "usage": count_usage([item for item in counts if item["branch_id"] == branch["id"]])}
+                         for branch in branches]}
 
 
 @router.patch("/platform/tenants/{tenant_id}")
@@ -107,8 +181,9 @@ async def tenant_change(tenant_id: str, payload: TenantUpdate, actor: Current):
     row = await actor.store.change("tenants", PLATFORM, tenant_id, apply)
     if not row:
         missing()
-    await audit(actor.store, tenant_id, actor.user["id"], "tenant.updated", tenant_id, **payload.model_dump(exclude_none=True))
-    return row
+    await audit(actor.store, tenant_id, actor.user["id"], "tenant.updated", tenant_id, actor_workspace=actor.tenant_id,
+                **payload.model_dump(exclude_none=True))
+    return platform_identity(row)
 
 
 @router.put("/platform/tenants/{tenant_id}/subscription")
@@ -117,25 +192,28 @@ async def set_subscription(tenant_id: str, payload: SubscriptionInput, actor: Cu
     if not await actor.store.get("tenants", PLATFORM, tenant_id):
         missing()
     plan = await actor.store.get("platform_plans", PLATFORM, payload.plan_id)
-    if not plan or plan["retired"]:
+    if not plan or plan["retired"] or plan.get("workspace_id") not in {None, tenant_id}:
         missing("Subscription plan is unavailable")
     update = payload.model_dump(mode="json")
     row = await actor.store.change("tenant_subscriptions", tenant_id, "current", lambda old: {**old, **update})
     if not row:
         missing("Workspace subscription does not exist")
-    await audit(actor.store, tenant_id, actor.user["id"], "subscription.updated", tenant_id, **update)
+    await audit(actor.store, tenant_id, actor.user["id"], "subscription.updated", tenant_id, actor_workspace=actor.tenant_id, **update)
     return row
 
 
 @router.put("/platform/tenants/{tenant_id}/features/{feature}")
 async def set_feature(tenant_id: str, feature: str, payload: OverrideInput, actor: Current):
     actor.require("platform")
-    if feature not in FEATURES or not await actor.store.get("tenants", PLATFORM, tenant_id):
+    tenant = await platform_tenant(actor, tenant_id)
+    if feature not in FEATURES:
         missing()
+    if payload.expires_on and payload.expires_on < local_today(tenant):
+        raise HTTPException(422, "Use an expiry date from today onward")
     data = payload.model_dump(mode="json")
     await actor.store.ensure("tenant_feature_overrides", tenant_id, feature, {**data, "created_at": stamp()})
     row = await actor.store.change("tenant_feature_overrides", tenant_id, feature, lambda previous: {**previous, **data})
-    await audit(actor.store, tenant_id, actor.user["id"], "entitlement.changed", feature, **data)
+    await audit(actor.store, tenant_id, actor.user["id"], "entitlement.changed", feature, actor_workspace=actor.tenant_id, **data)
     return row
 
 
@@ -145,18 +223,186 @@ async def plans(actor: Current):
     return await actor.store.find("platform_plans", PLATFORM)
 
 
+@router.delete("/platform/tenants/{tenant_id}/features/{feature}", status_code=204)
+async def reset_feature(tenant_id: str, feature: str, actor: Current):
+    actor.require("platform")
+    await platform_tenant(actor, tenant_id)
+    if feature not in FEATURES:
+        missing()
+    if await actor.store.delete("tenant_feature_overrides", tenant_id, feature):
+        await audit(actor.store, tenant_id, actor.user["id"], "entitlement.reset", feature, actor_workspace=actor.tenant_id)
+
+
+@router.get("/platform/modules")
+async def module_directory(actor: Current):
+    read_platform(actor)
+    plans = {row["id"]: row for row in await actor.store.find("platform_plans", PLATFORM)}
+    result = []
+    for tenant in sorted(await actor.store.find("tenants", PLATFORM), key=lambda item: item["name"].casefold()):
+        _, plan, overrides, features = await tenant_access(actor, tenant, plans)
+        today = local_today(tenant).isoformat()
+        result.append({"id": tenant["id"], "name": tenant["name"], "status": tenant["status"],
+                       "included": (plan or {}).get("features", []), "features": sorted(features),
+                       "overrides": {item["id"]: item["enabled"] for item in overrides
+                                     if not item.get("expires_on") or item["expires_on"] >= today}})
+    return result
+
+
+@router.get("/platform/activity")
+async def platform_activity(actor: Current, workspace: Identifier | None = None, q: str = Query("", max_length=100),
+                            offset: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100)):
+    read_platform(actor)
+    filters = {"workspace_id": workspace} if workspace else {}
+    rows = await actor.store.find("audit_logs", PLATFORM, **filters)
+    query = q.casefold().strip()
+    rows = [row for row in rows if row.get("workspace_id") and query in
+            " ".join(row[field] for field in ("action", "workspace_id", "subject_id", "actor_id")).casefold()]
+    rows.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
+    return {"items": [{**{field: row[field] for field in ("id", "workspace_id", "action", "subject_id", "actor_id", "created_at")},
+                       "reason": row["details"].get("reason")}
+                      for row in rows[offset:offset+limit]], "total": len(rows)}
+
+
+@router.get("/platform/tenants/{tenant_id}/membership-plans")
+async def tenant_membership_plans(tenant_id: Identifier, actor: Current):
+    read_platform(actor)
+    await platform_tenant(actor, tenant_id)
+    return [public_plan(row) for row in await actor.store.find("membership_plans", tenant_id)]
+
+
+@router.get("/platform/tenants/{tenant_id}/members")
+async def tenant_members(tenant_id: Identifier, actor: Current, q: str = Query("", max_length=100),
+                         status: Identifier | None = None, branch: Identifier | None = None,
+                         offset: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100)):
+    read_platform(actor)
+    await platform_tenant(actor, tenant_id)
+    filters = {}
+    if status:
+        filters["status"] = status
+    if branch:
+        filters["branch_id"] = branch
+    query = q.strip().casefold()
+    rows = [row for row in await actor.store.find("members", tenant_id, **filters) if query in row["name"].casefold()]
+    rows.sort(key=lambda row: (row["name"].casefold(), row["id"]))
+    fields = ("id", "name", "status", "joined_on", "branch_id", "version")
+    return {"items": [{field: row[field] for field in fields} for row in rows[offset:offset+limit]], "total": len(rows)}
+
+
+class PlatformMemberAccess(Input):
+    action: Literal["deactivate", "reactivate", "archive", "restore", "suspend"]
+    version: int = Field(ge=1)
+    reason: Label
+
+
+@router.patch("/platform/tenants/{tenant_id}/members/{key}/access")
+async def tenant_member_access(tenant_id: Identifier, key: Identifier, payload: PlatformMemberAccess, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    if payload.action == "restore":
+        _, plan, _, _ = await tenant_access(actor, tenant)
+        usage = count_usage(await actor.store.member_counts(tenant_id))
+        if not plan or usage["seats_used"] >= plan["member_limit"]:
+            raise Conflict("Member limit reached")
+
+    def update(old):
+        if old["version"] != payload.version:
+            raise Conflict("This member changed. Refresh the directory and try again.")
+        if (old["status"] == "archived") != (payload.action == "restore"):
+            raise Conflict("Archived members must be restored before their access can be changed")
+        statuses = {"deactivate":"inactive", "reactivate":"active", "archive":"archived", "suspend":"suspended",
+                    "restore":old.get("status_before_archive", "inactive")}
+        return member_update(old, {"status": statuses[payload.action]})
+
+    row = await actor.store.change("members", tenant_id, key, update)
+    if not row:
+        missing("Member is unavailable in this gym")
+    await audit(actor.store, tenant_id, actor.user["id"], "member.access_updated", key, actor_workspace=actor.tenant_id,
+                status=row["status"], operation=payload.action, reason=payload.reason)
+    return {"id": row["id"], "status": row["status"], "version": row["version"]}
+
+
+class WorkspaceOwner(Input):
+    name: Label
+    username: Identifier
+    password: str = Field(min_length=14, max_length=256)
+
+
+@router.get("/platform/tenants/{tenant_id}/owners")
+async def tenant_owners(tenant_id: Identifier, actor: Current):
+    actor.require("platform")
+    await platform_tenant(actor, tenant_id)
+    rows = await actor.store.find("users", tenant_id, role="owner")
+    return [{field: row[field] for field in ("id", "name", "username", "must_change_password")} for row in rows]
+
+
+@router.post("/platform/tenants/{tenant_id}/owners", status_code=201)
+async def add_tenant_owner(tenant_id: Identifier, payload: WorkspaceOwner, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    if tenant["status"] == "provisioning":
+        raise Conflict("Workspace provisioning is incomplete")
+    user = await create_user(actor.store, tenant_id, payload.username, payload.password, payload.name, "owner", must_change=True)
+    await audit(actor.store, tenant_id, actor.user["id"], "tenant.owner_added", user["id"], actor_workspace=actor.tenant_id)
+    return {field: user[field] for field in ("id", "name", "username", "must_change_password")}
+
+
+@router.post("/platform/tenants/{tenant_id}/membership-plans", status_code=201)
+async def add_tenant_membership_plan(tenant_id: Identifier, payload: GymPlan, request: Request, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    return await create_membership_plan(actor, tenant, payload, request, actor_workspace=actor.tenant_id)
+
+
+@router.patch("/platform/tenants/{tenant_id}/membership-plans/{key}")
+async def update_tenant_membership_plan(tenant_id: Identifier, key: Identifier, payload: PlanUpdate, request: Request, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    return await update_membership_plan(actor, tenant, key, payload, request, actor_workspace=actor.tenant_id)
+
+
 @router.put("/platform/plans/{key}")
 async def put_plan(key: str, payload: PlatformPlan, actor: Current):
     actor.require("platform")
     if not key or len(key) > 48 or not key.replace("-", "").isalnum() or set(payload.features) - FEATURES.keys():
         raise HTTPException(422, "Invalid plan code or feature list")
+    if payload.workspace_id:
+        await platform_tenant(actor, payload.workspace_id)
     values = payload.model_dump()
     await actor.store.ensure("platform_plans", PLATFORM, key, {**values, "created_at": stamp()})
-    return await actor.store.change("platform_plans", PLATFORM, key, lambda row: {**row, **values})
+
+    def update(row):
+        if row.get("workspace_id") != payload.workspace_id:
+            raise Conflict("Plan scope is fixed. Create a new plan for a different workspace.")
+        return {**row, **values}
+
+    row = await actor.store.change("platform_plans", PLATFORM, key, update)
+    await audit(actor.store, payload.workspace_id or PLATFORM, actor.user["id"], "platform_plan.saved", key, actor_workspace=actor.tenant_id)
+    return row
 
 
 class BranchInput(Input):
     name: Label
+
+
+@router.post("/platform/tenants/{tenant_id}/branches", status_code=201)
+async def add_tenant_branch(tenant_id: Identifier, payload: BranchInput, request: Request, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    branch = await create_branch(actor, tenant, payload, request)
+    await audit(actor.store, tenant_id, actor.user["id"], "branch.created", branch["id"], actor_workspace=actor.tenant_id)
+    return branch
+
+
+@router.patch("/platform/tenants/{tenant_id}/branches/{key}")
+async def edit_tenant_branch(tenant_id: Identifier, key: Identifier, payload: BranchInput, request: Request, actor: Current):
+    actor.require("platform")
+    tenant = await platform_tenant(actor, tenant_id)
+    branch = await actor.store.change("branches", tenant_id, key, lambda row: {**row, "name": payload.name})
+    if not branch:
+        missing("Branch is unavailable")
+    await invalidate_catalogue(request.app.state.redis, tenant)
+    await audit(actor.store, tenant_id, actor.user["id"], "branch.updated", key, actor_workspace=actor.tenant_id)
+    return branch
 
 
 @router.get("/branches")
@@ -169,12 +415,15 @@ async def branches(actor: Current):
 @router.post("/branches", status_code=201)
 async def add_branch(payload: BranchInput, actor: Current, request: Request):
     actor.require("settings")
-    subscription = await actor.store.get("tenant_subscriptions", actor.tenant_id, "current")
-    plan = await actor.store.get("platform_plans", PLATFORM, subscription["plan_id"])
-    if len(await actor.store.find("branches", actor.tenant_id)) >= plan["branch_limit"]:
+    return await create_branch(actor, actor.tenant, payload, request)
+
+
+async def create_branch(actor, tenant, payload, request):
+    _, plan, _, _ = await tenant_access(actor, tenant)
+    if not plan or len(await actor.store.find("branches", tenant["id"])) >= plan["branch_limit"]:
         raise Conflict("Branch limit reached")
-    branch = await actor.store.add("branches", actor.tenant_id, {"name": payload.name, "created_at": stamp()})
-    await invalidate_catalogue(request.app.state.redis, actor.tenant)
+    branch = await actor.store.add("branches", tenant["id"], {"name": payload.name, "created_at": stamp()})
+    await invalidate_catalogue(request.app.state.redis, tenant)
     return branch
 
 

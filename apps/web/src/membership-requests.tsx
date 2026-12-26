@@ -5,6 +5,7 @@ import type {Member, MembershipRequest, MembershipRequests} from '@formline/shar
 import {api} from './state';
 import {useAction} from './page-tools';
 import {dateText, Dialog, Empty, ErrorState, Loading, money, Panel, Status, useData} from './ui';
+import {PaginatedList} from './pagination';
 
 type Branch = {id: string; name: string};
 
@@ -23,8 +24,8 @@ export default function RequestInbox({branches, timezone}: {branches: Branch[]; 
     </div>}>
     {query.isLoading && <Loading/>}
     {query.error && <ErrorState error={query.error} retry={() => query.refetch()}/>}
-    {query.data && (items.length ? <div className="inbox-list">
-      {items.map(row => <article className="inbox-card" key={row.id}>
+    {query.data && (items.length ? <PaginatedList key={filter} items={items} label="Membership requests" pageSize={6}>
+      {rows => <div className="inbox-list">{rows.map(row => <article className="inbox-card" key={row.id}>
         <div className="inbox-card-title"><span className="metric-icon lilac"><ClipboardList size={17}/></span>
           <div><h3>{row.membership ? <a className="profile-link" href={'#members?member='+encodeURIComponent(row.membership.member_id)}>
             {row.name}</a> : row.name}</h3><p>{row.contact}</p></div><Status>{row.checkout_status}</Status>
@@ -51,8 +52,7 @@ export default function RequestInbox({branches, timezone}: {branches: Branch[]; 
           </button>
           {row.checkout_status === 'pending' && <button className="button secondary small" onClick={() => setDecision({request:row,action:'reject'})}><X size={16}/>Reject</button>}
         </div>}
-      </article>)}
-    </div> : <Empty title={filter === 'pending' ? 'No membership requests to review' : 'No completed decisions yet'}/>)}
+      </article>)}</div>}</PaginatedList> : <Empty title={filter === 'pending' ? 'No membership requests to review' : 'No completed decisions yet'}/>)}
     {decision && query.data && <DecisionDialog key={decision.request.id + decision.action} {...decision} today={query.data.today}
       close={() => setDecision(undefined)}/>}
   </Panel>;

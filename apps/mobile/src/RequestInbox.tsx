@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import type {Member, MembershipRequest, MembershipRequests} from '@formline/shared-types';
 import {api} from './client';
+import {PaginatedList} from './Pagination';
 
 type Palette = {accent:string; border:string; muted:string; panel:string; text:string};
 const dateLabel = (day: string) => new Intl.DateTimeFormat('en-IN', {
@@ -40,7 +41,8 @@ export default function RequestInbox({colors,titleFont,openMember}: {colors:Pale
     {!!error && <Text accessibilityRole="alert" style={{color:colors.text}}>{error}</Text>}
     {!data && !error && <ActivityIndicator color={colors.accent}/>}
     {data && items.length === 0 && <Text style={{color:colors.muted}}>{history ? 'No completed decisions yet.' : 'No requests to review.'}</Text>}
-    {items.map(row => <View key={row.id} style={[styles.card,{borderColor:colors.border,backgroundColor:colors.panel}]}>
+    <PaginatedList key={String(history)} items={items} colors={colors} size={6}>{rows => rows.map(row =>
+      <View key={row.id} style={[styles.card,{borderColor:colors.border,backgroundColor:colors.panel}]}>
       <Text style={[styles.name,{color:colors.text}]}>{row.name}</Text>
       <Text selectable style={{color:colors.muted}}>{row.contact}</Text>
       <Text style={{color:colors.text}}>{row.plan_name}</Text>
@@ -59,7 +61,7 @@ export default function RequestInbox({colors,titleFont,openMember}: {colors:Pale
         today={data.today} colors={colors} close={() => setSelected(undefined)} done={() => {
           setSelected(undefined);setRefresh(value => value + 1);
         }}/>}
-    </View>)}
+    </View>)}</PaginatedList>
   </View>;
 }
 

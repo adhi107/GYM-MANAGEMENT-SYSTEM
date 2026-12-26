@@ -18,17 +18,21 @@ export interface Tenant {
   timezone: string;
   currency: string;
   accent: string;
+  logo_url?: string | null;
 }
 
 export interface PublicGymCatalogue {
   name: string;
   accent: string;
+  logo_url?: string | null;
   currency: string;
   branches: {id: string; name: string}[];
   plans: {
     id: string; name: string; description: string; duration_days: number;
     price_minor: number; joining_fee_minor: number; collection?: string | null; term?: string | null;
+    duration_months?: number | null; highlights?: string[];
   }[];
+  member_features?: string[];
   trial_booking: boolean;
   checkout_available: boolean;
 }
@@ -100,12 +104,14 @@ export interface Member extends RecordBase {
 }
 
 export interface Membership extends RecordBase {
+  plan_id?: string;
   member_id: string;
   member_name: string;
   plan_name: string;
   starts_on: string;
   ends_on: string;
   price_minor: number;
+  joining_fee_minor?: number;
   status: string;
   remaining_days: number;
 }
@@ -161,15 +167,79 @@ export interface Workout extends RecordBase {
   load_kg: number;
   minutes: number;
   notes: string;
+  program_id?: string;
+  exercises?: Exercise[];
+  workout_on?: string;
+  version?: number;
+}
+
+export type Exercise = Pick<Workout, 'title'|'sets'|'reps'|'load_kg'|'minutes'|'notes'> & {day?:number};
+
+export interface WorkoutTemplate {
+  id: string;
+  title: string;
+  focus: string;
+  level: string;
+  notes: string;
+  cadence?: 'daily'|'weekly';
+  exercises: Exercise[];
+  built_in?: boolean;
+  created_by?: string;
+  version?: number;
+}
+
+export interface WorkoutProgram extends WorkoutTemplate {
+  member_id: string;
+  template_id: string;
+  assigned_at: string;
+  starts_on?: string;
+  ends_on?: string | null;
+  pending_update_on?:string|null;
+}
+
+export interface WorkoutSchedule {
+  today:string;
+  completed:number;
+  remaining:number;
+  total:number;
+  days:{date:string;workouts:{id:string;title:string;exercises:Exercise[];completed:boolean;minutes:number;checked_exercises:number[]}[]}[];
+}
+
+export type NutritionCadence = 'daily'|'weekly'|'monthly';
+export type MealSlot = 'breakfast'|'morning_snack'|'lunch'|'afternoon_snack'|'dinner'|'evening_snack';
+export type MealStatus = 'planned'|'completed'|'skipped';
+export type MealFood = {name:string;portion:string};
+export type NutritionMeal = {day:number;slot:MealSlot;title:string;foods:MealFood[];notes:string;
+  calories?:number|null;protein_g?:number|null;carbs_g?:number|null;fat_g?:number|null};
+export type NutritionTemplate = {id:string;title:string;cadence:NutritionCadence;focus:string;notes:string;meals:NutritionMeal[];
+  version:number;created_by?:string;built_in?:boolean;archived:boolean};
+export type NutritionAssignment = {id:string;template_id:string;title:string;cadence:NutritionCadence;starts_on:string;
+  ends_on:string|null;note:string;version:number;template_version:number;next_update_on:string|null;
+  status:'scheduled'|'active'|'ended'|'cancelled'};
+export type MealTracking = {status:MealStatus;note:string;updated_at:string};
+export type NutritionDay = {date:string;plan:{
+  id:string;title:string;cadence:NutritionCadence;cycle_day:number;notes:string;note:string;
+  meals:(NutritionMeal & {tracking:MealTracking|null})[];
+}|null};
+export interface NutritionSchedule {
+  today:string;days:NutritionDay[];tracked:boolean;completed:number;skipped:number;remaining:number;
 }
 
 export interface FitnessClass extends RecordBase {
+  branch_id: string;
   title: string;
   instructor: string;
   starts_at: string;
   capacity: number;
   booked_count: number;
   is_booked: boolean;
+  version: number;
+  duration_minutes?: number;
+  reminder_minutes?: number;
+  private?: boolean;
+  notified_members?: number;
+  cancelled_at?: string;
+  cancellation_reason?: string;
 }
 
 export interface GymDashboard {
@@ -177,6 +247,9 @@ export interface GymDashboard {
   date: string;
   members: number;
   active_members: number;
+  paused_members: number;
+  members_without_visits: number;
+  previous_visits: number;
   new_members_month: number;
   new_members_today: number;
   checkins_today: number;
@@ -190,7 +263,7 @@ export interface GymDashboard {
   expiry_counts: Record<string, number>;
   trend: {date: string; attendance: number; collected_minor: number}[];
   recent_sessions: Attendance[];
-  upcoming_classes: FitnessClass[];
+  upcoming_classes: Pick<FitnessClass,'id'|'title'|'starts_at'|'instructor'|'capacity'|'booked_count'>[];
 }
 
 export interface MemberDashboard {
@@ -205,6 +278,9 @@ export interface MemberDashboard {
   streak: number;
   workout_count: number;
   workout_plans: Workout[];
+  workout_programs: WorkoutProgram[];
+  workouts_week: number;
+  upcoming_class_bookings: number;
   weights: Measurement[];
   recent_sessions: Attendance[];
 }
@@ -214,12 +290,24 @@ export interface PlatformTenant extends Tenant {
   created_at: string;
   features?: string[];
   subscription?: {plan_id: string; expires_on: string | null; grace_days: number};
-  branches?: {id: string; name: string}[];
+  branches?: {id:string;name:string;usage:TenantUsage}[];
+  usage?:TenantUsage;
+  member_limit?:number|null;
+  branch_limit?:number|null;
+  plan_name?:string|null;
+  renewal_due?:boolean;
+  included_features?:string[];
+  overrides?:Record<string,{enabled:boolean;expires_on:string|null}>;
+  module_dependencies?:Record<string,string>;
+  access_available?:boolean;
+  today?:string;
 }
+
+export type TenantUsage = {total:number;seats_used:number;active:number;trial:number;inactive:number;suspended:number;archived:number};
 
 export const featureNames: Record<string, string> = {
   members: 'Members', memberships: 'Memberships', attendance: 'Attendance', progress: 'Progress',
-  workouts: 'Workouts', classes: 'Classes', trainers: 'Training', finance: 'Finances',
+  workouts: 'Workouts', nutrition:'Nutrition', classes: 'Classes', trainers: 'Training', finance: 'Finances',
   payments: 'Online payments', inventory: 'Inventory', equipment: 'Equipment', crm: 'Leads',
   lockers: 'Lockers', payroll: 'Payroll', notifications: 'Notifications', wellness: 'Wellness',
   analytics: 'Analytics', exports: 'CSV export', public: 'Public booking', qr: 'QR check-in',

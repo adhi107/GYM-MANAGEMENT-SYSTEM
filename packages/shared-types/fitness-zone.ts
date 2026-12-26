@@ -12,7 +12,7 @@ export const fitnessZoneFlyer: PublicGymCatalogue = {
     return {
       id: offering.key + '-' + months + 'm', name: offering.name + ' · ' + term,
       collection: offering.name, term, description: offering.description,
-      duration_days: days, price_minor: offering.prices[index] * 100, joining_fee_minor: 0,
+      duration_days: days, duration_months:months, price_minor: offering.prices[index] * 100, joining_fee_minor: 0,
     };
   })),
   trial_booking: false,

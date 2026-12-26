@@ -3,7 +3,7 @@
   "private": true,
   "workspaces": ["apps/web", "apps/mobile", "packages/shared-types", "packages/api-client", "packages/design-tokens"],
   "scripts": {
-    "dev": "npm run dev -w @formline/web",
+    "dev": "node scripts/dev.mjs",
     "build": "npm run build -w @formline/web",
     "test": "npm run test -w @formline/web",
     "test:e2e": "playwright test",

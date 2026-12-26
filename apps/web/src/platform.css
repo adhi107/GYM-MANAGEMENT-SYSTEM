@@ -1,0 +1,51 @@
+.gym-mark { flex: 0 0 auto; border-radius: 10px; object-fit: contain !important; background: var(--raised); }
+.brand { width: fit-content; max-width: 100%; }
+.brand > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.brand > .avatar { flex: 0 0 auto; }
+.sidebar-logo .brand { font-size: clamp(16px,1.6vw,23px); }
+.entry .brand { max-width: min(65vw, 340px); }
+.tenant-management-dialog { --gym-control-accent: var(--tenant-accent,var(--lime)); width: min(960px, calc(100vw - 36px)); }
+.tenant-management-dialog > .dialog-form { gap: 1rem; }
+.tenant-identity, .tenant-brand-preview { display: flex; align-items: center; gap: .8rem; min-width: 0; }
+.tenant-identity > div, .tenant-brand-preview > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tenant-identity p, .tenant-brand-preview p { color: var(--muted); margin: .25rem 0 0; }
+.tenant-usage { display: grid; gap: .75rem; }
+.tenant-usage dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(105px,100%),1fr)); gap: .5rem; }
+.tenant-usage dl div {
+  padding: .75rem;
+  background: linear-gradient(145deg,color-mix(in srgb,var(--gym-control-accent) 9%,var(--surface)),var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.tenant-usage dt, .tenant-seat-meter span { color: var(--muted); font-size: .8rem; }
+.tenant-usage dd { margin: .2rem 0 0; font-size: 1.55rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.tenant-seat-meter { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .45rem; }
+.tenant-seat-meter progress { grid-column: 1 / -1; width: 100%; height: .55rem; accent-color: var(--gym-control-accent); appearance: none; }
+.tenant-seat-meter progress::-webkit-progress-bar { background: var(--raised); border-radius: 5px; }
+.tenant-seat-meter progress::-webkit-progress-value { background: var(--gym-control-accent); border-radius: 5px; }
+.tenant-seat-meter progress::-moz-progress-bar { background: var(--gym-control-accent); border-radius: 5px; }
+.tenant-tabs { margin: 0; }
+.tenant-tabs .button[aria-current="page"] { border-color: var(--gym-control-accent); background: color-mix(in srgb,var(--gym-control-accent) 12%,var(--surface)); }
+.tenant-tab-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
+.tenant-section { min-width: 0; display: grid; gap: .65rem; }
+.tenant-section > .filter-bar { padding-inline: 0; }
+.tenant-module-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(208px,100%),1fr)); gap: .55rem; }
+.tenant-module-card {
+  display: grid; position: relative; align-content: start; gap: .35rem;
+  padding: .65rem 2.7rem .65rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.tenant-module-card .checkbox { font-weight: 750; }
+.tenant-module-card > .quiet { font-size: .75rem; }
+.module-policy { position: absolute; right: .35rem; top: .35rem; }
+.tenant-brand-preview { padding: .9rem; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }
+.tenant-upload { width: fit-content; max-width: 100%; }
+.tenant-upload input { max-width: 100%; }
+.tenant-branding > .text-link { width: fit-content; }
+@media (max-width: 625px) {
+  .tenant-management-dialog { width: calc(100vw - 18px); }
+  .tenant-usage dl { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .tenant-usage dt { font-size: .67rem; }
+  .tenant-usage dl div { padding: .5rem; }
+  .tenant-usage dd { font-size: 1.2rem; }
+  .tenant-tabs .button { min-height: 42px; }
+}

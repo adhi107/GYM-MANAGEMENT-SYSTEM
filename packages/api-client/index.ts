@@ -24,17 +24,24 @@ export function makeApi(
   async function send(path: string, options: RequestInit) {
     const headers = new Headers(options.headers);
     headers.set('X-Formline-Client', channel);
-    if (options.body) headers.set('Content-Type', 'application/json');
+    if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     const session = readSession();
     if (session) headers.set('Authorization', 'Bearer ' + session.access_token);
-    return fetch(base + path, {...options, headers, credentials: channel === 'web' ? 'include' : 'omit'});
+    try {
+      return await fetch(base + path, {...options, headers, credentials: channel === 'web' ? 'include' : 'omit'});
+    } catch (cause) {
+      if (options.signal?.aborted) throw cause;
+      throw new ApiError(0, 'Could not connect to the gym server. Check your connection and try again.');
+    }
   }
 
   async function failure(response: Response): Promise<never> {
     const payload = await response.json().catch(() => ({}));
     const fieldError = payload.errors?.[0];
     const message = fieldError ? fieldError.field.replace(/^body\./, '').replaceAll('_', ' ') + ' — ' + fieldError.message : payload.detail;
-    throw new ApiError(response.status, message || 'The service could not complete this request.', payload.request_id);
+    const offline = [502,503,504].includes(response.status);
+    throw new ApiError(response.status, message || (offline ? 'The gym server is currently unavailable. Try again shortly.' :
+      'The service could not complete this request.'), payload.request_id);
   }
 
   async function refreshSession(refreshToken?: string) {
@@ -80,6 +87,9 @@ export function makeApi(
     post: <T>(path: string, data?: unknown) => request<T>(path, {method: 'POST', body: data === undefined ? undefined : JSON.stringify(data)}),
     patch: <T>(path: string, data: unknown) => request<T>(path, {method: 'PATCH', body: JSON.stringify(data)}),
     put: <T>(path: string, data: unknown) => request<T>(path, {method: 'PUT', body: JSON.stringify(data)}),
+    upload: <T>(path: string, file: Blob) => request<T>(path, {
+      method: 'PUT', body: file, headers: {'Content-Type': file.type || 'application/octet-stream'},
+    }),
     delete: (path: string) => request<void>(path, {method: 'DELETE'}),
     blob: (path: string) => request<Blob>(path, {}, 'blob'),
   };

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query
 
 from .auth import Current
 from .domain import Identifier, Input, audit, deny, local_today, parse_time, stamp
-from .finance import payments
+from .finance import payment_rows
 from .operations import membership_records, sessions_for
 
 router = APIRouter(prefix="/profile", tags=["Member privacy"])
@@ -22,7 +22,7 @@ async def member_profile(
     limit: int = Query(15, ge=1, le=100),
 ):
     actor.require("members")
-    member = await actor.member(member_id)
+    member = await actor.member(member_id, include_archived=True)
     today = local_today(actor.tenant)
     permitted = actor.features & actor.permissions
     branch = await actor.store.get("branches", actor.tenant_id, member["branch_id"])
@@ -40,7 +40,7 @@ async def member_profile(
     if "attendance" in permitted:
         timezone = ZoneInfo(actor.tenant["timezone"])
         cutoff = today - timedelta(days=days - 1) if days else None
-        rows = sorted(await sessions_for(actor, member_id), key=lambda row: row["check_in"], reverse=True)
+        rows = sorted(await sessions_for(actor, member_id, include_archived=True), key=lambda row: row["check_in"], reverse=True)
         visits = [(row, parse_time(row["check_in"]).astimezone(timezone).date()) for row in rows]
         filtered = [(row, day) for row, day in visits if cutoff is None or day >= cutoff]
         result["attendance"] = {
@@ -50,7 +50,7 @@ async def member_profile(
             "last_visit": rows[0]["check_in"] if rows else None,
         }
     if "finance" in permitted:
-        ledger = await payments(actor, member_id)
+        ledger = await payment_rows(actor, member_id, include_archived=True)
         totals: dict[str, int] = {}
         for row in ledger:
             currency = row["currency"]
@@ -82,8 +82,9 @@ async def export_personal_data(actor: Current):
     if not actor.customer:
         deny()
     member = await actor.member()
-    result = {"member":member}
-    for name in ("body_measurements","workout_sessions","workout_plans","wellness_logs","payments","consent_records"):
+    result = {"member":actor.public_member(member)}
+    for name in ("body_measurements","workout_sessions","workout_plans","workout_programs","workout_checklists","nutrition_assignments","nutrition_logs",
+                 "wellness_logs","payments","consent_records"):
         result[name] = await actor.store.find(name,actor.tenant_id,member_id=member["id"])
     for name in ("memberships","attendance_sessions"):
         result[name] = await actor.store.get(name,actor.tenant_id,member["id"])

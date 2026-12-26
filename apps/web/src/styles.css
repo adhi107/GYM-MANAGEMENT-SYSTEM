@@ -47,8 +47,8 @@ label small[role=alert]{color:var(--negative)}
 .brand small{display:block;font-size:9px;font-weight:750;letter-spacing:.15em;line-height:1.15;margin-top:4px}
 .quiet,.cell-muted{color:var(--quiet)}
 .cell-muted{margin-left:5px;font-size:11px}
-.skip{position:fixed;top:-90px;left:14px;padding:10px;background:var(--lime);color:#18200d;border-radius:8px;z-index:50}
-.skip:focus{top:10px}
+.skip{position:fixed;top:10px;left:14px;padding:10px;background:var(--lime);color:#18200d;border-radius:8px;z-index:50}
+.skip:not(:focus){clip-path:inset(50%);width:1px;height:1px;padding:0;overflow:hidden;pointer-events:none}
 .capitalize{text-transform:capitalize}
 
 .shell{min-height:100vh;--sidebar-width:231px}

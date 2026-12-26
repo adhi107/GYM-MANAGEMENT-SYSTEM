@@ -9,7 +9,7 @@ x-api: &api
     FORMLINE_DATABASE_URL: mongodb://mongo:27017/?replicaSet=rs0
     FORMLINE_DATABASE_NAME: formline
     FORMLINE_REDIS_URL: redis://redis:6379/0
-    FORMLINE_ALLOWED_ORIGINS: ${FORMLINE_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+    FORMLINE_ALLOWED_ORIGINS: ${FORMLINE_ALLOWED_ORIGINS:-http://localhost:${FORMLINE_GATEWAY_PORT:-8080},http://127.0.0.1:${FORMLINE_GATEWAY_PORT:-8080}}
     FORMLINE_JWT_SECRET: ${FORMLINE_JWT_SECRET:-}
     FORMLINE_PAYMENT_PROVIDER: ${FORMLINE_PAYMENT_PROVIDER:-mock}
     FORMLINE_BOOTSTRAP_USER: ${FORMLINE_BOOTSTRAP_USER:-}
@@ -100,7 +100,7 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["127.0.0.1:${FORMLINE_GATEWAY_PORT:-8080}:8080"]
     volumes:
       - ./infrastructure/nginx/gateway.conf:/etc/nginx/conf.d/default.conf:ro
     networks: [edge,private]

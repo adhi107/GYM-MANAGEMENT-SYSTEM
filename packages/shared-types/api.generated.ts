@@ -9,6 +9,12 @@ export type Asset = {
   "status"?: "operational" | "service" | "retired";
 };
 
+export type Assignment = {
+  "ends_on"?: string | null;
+  "member_ids": Array<string>;
+  "starts_on"?: string | null;
+};
+
 export type AttendanceInput = {
   "branch_id"?: string | null;
   "member_id"?: string | null;
@@ -22,14 +28,50 @@ export type BranchInput = {
 export type Checkout = {
   "member_id"?: string | null;
   "plan_id": string;
+  "quote_minor"?: number | null;
+};
+
+export type CheckoutDecision = {
+  "action": "approve" | "reject";
+  "member_id"?: string | null;
+  "reason"?: string;
+  "starts_on"?: string | null;
+};
+
+export type ClassCancellation = {
+  "reason": string;
+  "version": number;
 };
 
 export type ClassInput = {
   "branch_id"?: string;
   "capacity": number;
+  "duration_minutes"?: number;
   "instructor": string;
+  "member_ids"?: Array<string>;
+  "private"?: boolean;
+  "reminder_minutes"?: number;
+  "request_id"?: string | null;
   "starts_at": string;
   "title": string;
+};
+
+export type ClassUpdate = {
+  "capacity": number;
+  "duration_minutes"?: number;
+  "instructor": string;
+  "reminder_minutes"?: number;
+  "starts_at": string;
+  "title": string;
+  "version": number;
+};
+
+export type Completion = {
+  "assignment_id": string;
+  "idempotency_key"?: string | null;
+  "minutes": number;
+  "notes"?: string;
+  "workout_on"?: string | null;
 };
 
 export type Consent = {
@@ -52,6 +94,33 @@ export type Device = {
   "token": string;
 };
 
+export type Exercise = {
+  "day"?: number;
+  "load_kg"?: number;
+  "member_id"?: null;
+  "minutes"?: number;
+  "notes"?: string;
+  "reps": number;
+  "sets": number;
+  "title": string;
+};
+
+export type ExerciseCheck = {
+  "completed": boolean;
+};
+
+export type ExpenseCorrection = {
+  "amount_minor": number;
+  "category": string;
+  "description": string;
+  "incurred_on": string;
+  "notes"?: string;
+  "reason": string;
+  "reference"?: string;
+  "vendor"?: string;
+  "version": number;
+};
+
 export type ExpenseInput = {
   "amount_minor": number;
   "branch_id"?: string;
@@ -59,6 +128,14 @@ export type ExpenseInput = {
   "description": string;
   "idempotency_key": string;
   "incurred_on"?: string | null;
+  "notes"?: string;
+  "reference"?: string;
+  "vendor"?: string;
+};
+
+export type Food = {
+  "name": string;
+  "portion"?: string;
 };
 
 export type FreezeInput = {
@@ -66,8 +143,10 @@ export type FreezeInput = {
 };
 
 export type GymPlan = {
+  "collection"?: string | null;
   "description"?: string;
   "duration_days": number;
+  "highlights"?: Array<string>;
   "joining_fee_minor"?: number;
   "name": string;
   "price_minor": number;
@@ -97,6 +176,24 @@ export type LockerAssignment = {
   "deposit_minor"?: number;
   "expires_on": string;
   "member_id": string;
+};
+
+export type Meal = {
+  "calories"?: number | null;
+  "carbs_g"?: number | null;
+  "day": number;
+  "fat_g"?: number | null;
+  "foods": Array<Food>;
+  "notes"?: string;
+  "protein_g"?: number | null;
+  "slot": "breakfast" | "morning_snack" | "lunch" | "afternoon_snack" | "dinner" | "evening_snack";
+  "title": string;
+};
+
+export type MealTracking = {
+  "assignment_id": string;
+  "note"?: string;
+  "status": "planned" | "completed" | "skipped";
 };
 
 export type MeasurementInput = {
@@ -146,6 +243,46 @@ export type Movement = {
   "reason": string;
 };
 
+export type NutritionAssignmentEdit = {
+  "ends_on"?: string | null;
+  "note"?: string;
+  "starts_on"?: string | null;
+  "version": number;
+};
+
+export type NutritionAssignmentInput = {
+  "ends_on"?: string | null;
+  "member_ids": Array<string>;
+  "note"?: string;
+  "starts_on"?: string | null;
+};
+
+export type NutritionAssignmentVersion = {
+  "version": number;
+};
+
+export type NutritionTemplateEdit = {
+  "cadence": "daily" | "weekly" | "monthly";
+  "focus"?: string;
+  "meals": Array<Meal>;
+  "notes"?: string;
+  "title": string;
+  "version": number;
+};
+
+export type NutritionTemplateInput = {
+  "cadence": "daily" | "weekly" | "monthly";
+  "focus"?: string;
+  "meals": Array<Meal>;
+  "notes"?: string;
+  "title": string;
+};
+
+export type NutritionTemplateStatus = {
+  "archived": boolean;
+  "version": number;
+};
+
 export type OverrideInput = {
   "enabled": boolean;
   "expires_on"?: string | null;
@@ -174,6 +311,40 @@ export type PayrollInput = {
   "salary_minor": number;
 };
 
+export type PlanEdit = {
+  "load_kg"?: number;
+  "member_id"?: string | null;
+  "minutes"?: number;
+  "notes"?: string;
+  "reps": number;
+  "sets": number;
+  "title": string;
+  "version": number;
+};
+
+export type PlanPresentation = {
+  "collection"?: string | null;
+  "description"?: string;
+  "highlights"?: Array<string>;
+};
+
+export type PlanUpdate = {
+  "collection"?: string | null;
+  "description"?: string;
+  "highlights"?: Array<string>;
+  "joining_fee_minor": number;
+  "name": string;
+  "price_minor": number;
+  "retired"?: boolean;
+  "version": number;
+};
+
+export type PlatformMemberAccess = {
+  "action": "deactivate" | "reactivate" | "archive" | "restore" | "suspend";
+  "reason": string;
+  "version": number;
+};
+
 export type PlatformPlan = {
   "branch_limit": number;
   "features": Array<string>;
@@ -181,6 +352,7 @@ export type PlatformPlan = {
   "name": string;
   "price_minor": number;
   "retired"?: boolean;
+  "workspace_id"?: string | null;
 };
 
 export type Product = {
@@ -190,6 +362,26 @@ export type Product = {
   "quantity": number;
   "reorder_at": number;
   "sku": string;
+};
+
+export type ProgramEdit = {
+  "cadence"?: "daily" | "weekly";
+  "ends_on"?: string | null;
+  "exercises": Array<Exercise>;
+  "focus": string;
+  "level": string;
+  "notes"?: string;
+  "title": string;
+  "version": number;
+};
+
+export type PublicCheckout = {
+  "branch_id": string;
+  "contact": string;
+  "name": string;
+  "plan_id": string;
+  "quote_minor": number;
+  "request_id": string;
 };
 
 export type PublicTrial = {
@@ -221,6 +413,25 @@ export type SubscriptionInput = {
   "plan_id": string;
 };
 
+export type Template = {
+  "cadence"?: "daily" | "weekly";
+  "exercises": Array<Exercise>;
+  "focus": string;
+  "level": string;
+  "notes"?: string;
+  "title": string;
+};
+
+export type TemplateEdit = {
+  "cadence"?: "daily" | "weekly";
+  "exercises": Array<Exercise>;
+  "focus": string;
+  "level": string;
+  "notes"?: string;
+  "title": string;
+  "version": number;
+};
+
 export type TenantInput = {
   "accent"?: string;
   "branch_name"?: string;
@@ -239,6 +450,10 @@ export type TenantUpdate = {
   "accent"?: string | null;
   "name"?: string | null;
   "status"?: "active" | "trial" | "suspended" | null;
+};
+
+export type TrainerAssignment = {
+  "trainer_id"?: string | null;
 };
 
 export type TrainerSession = {
@@ -270,4 +485,10 @@ export type WorkoutInput = {
   "reps": number;
   "sets": number;
   "title": string;
+};
+
+export type WorkspaceOwner = {
+  "name": string;
+  "password": string;
+  "username": string;
 };

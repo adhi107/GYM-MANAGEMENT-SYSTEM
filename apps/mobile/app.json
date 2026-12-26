@@ -2,7 +2,7 @@
   "expo": {
     "name":"Fitness Zone Attili", "slug":"formline-fitness", "version":"1.0.0", "scheme":"formline",
     "icon":"./assets/fitness-zone-icon.png", "orientation":"portrait", "userInterfaceStyle":"automatic", "newArchEnabled":true,
-    "android":{"package":"com.formline.fitness","versionCode":1,"adaptiveIcon":{"foregroundImage":"./assets/fitness-zone-foreground.png","backgroundColor":"#141519"}},
+    "android":{"package":"com.formline.fitness","versionCode":1,"adaptiveIcon":{"foregroundImage":"./assets/fitness-zone-foreground.png","backgroundColor":"#080808"}},
     "ios":{"bundleIdentifier":"com.formline.fitness","supportsTablet":true},
     "plugins":[["expo-camera",{"cameraPermission":"Allow Fitness Zone Attili to scan gym attendance QR codes.","recordAudioAndroid":false}],"expo-secure-store","expo-notifications",["expo-local-authentication",{"faceIDPermission":"Allow Fitness Zone Attili to unlock your saved session."}]]
   }

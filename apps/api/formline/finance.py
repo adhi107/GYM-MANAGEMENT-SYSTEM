@@ -1,19 +1,24 @@
+import csv
 import hashlib
 import hmac
 import io
 import json
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta
+from typing import Annotated
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import Field
 from reportlab.pdfgen import canvas
 
 from .auth import Actor, Current
-from .domain import (ExpenseInput, Identifier, Input, PaymentInput, entitlements, local_today,
-                     missing, stamp)
-from .operations import assign_membership, branch_exists
+from .domain import (ExpenseCorrection, ExpenseInput, Identifier, Input, PaymentInput, audit, entitlements,
+                     local_today, missing, parse_time, stamp)
+from .operations import assign_membership, branch_exists, csv_cell
 from .store import PLATFORM, Conflict
 
 router = APIRouter(tags=["Finances"])
@@ -24,19 +29,64 @@ async def immutable(store, collection, tenant, key, data):
         return await store.add(collection, tenant, {**data, "created_at": stamp()}, key)
     except Conflict:
         existing = await store.get(collection, tenant, key)
-        if not existing or any(existing.get(field) != value for field, value in data.items()):
+        if not existing or any(existing.get(field, "") != value for field, value in data.items()):
             raise Conflict("This idempotency key was used with different details")
         return existing
 
 
-@router.get("/finance/payments")
-async def payments(actor: Current, member_id: Identifier | None = None):
+async def payment_rows(actor, member_id=None, *, include_archived=False):
     actor.require("finance")
     if member_id is not None:
-        await actor.member(member_id)
+        await actor.member(member_id, include_archived=include_archived)
     filters = {"member_id": member_id} if member_id is not None else {}
     rows = await actor.store.find("payments", actor.tenant_id, **filters)
     return sorted([x for x in rows if actor.visible(x)], key=lambda x: x["created_at"], reverse=True)
+
+
+@router.get("/finance/payments")
+async def payments(actor: Current, member_id: Identifier | None = None, starts_on: date | None = None,
+                   ends_on: date | None = None, branch: Identifier | None = None, method: str | None = None,
+                   q: Annotated[str, Query(max_length=100)] = ""):
+    rows = await payment_rows(actor, member_id)
+    if branch:
+        await branch_exists(actor, branch)
+    zone = ZoneInfo(actor.tenant["timezone"])
+    query = q.strip().casefold()
+    return [row for row in rows if (not branch or row["branch_id"] == branch)
+            and (not method or row["method"] == method)
+            and (not query or query in " ".join(row.get(field) or "" for field in ("member_name", "description", "reference")).casefold())
+            and within(parse_time(row["created_at"]).astimezone(zone).date(), starts_on, ends_on)]
+
+
+def within(day, starts_on, ends_on):
+    return (starts_on is None or day >= starts_on) and (ends_on is None or day <= ends_on)
+
+
+@router.get("/finance/payments/page")
+async def payments_page(actor: Current, member_id: Identifier | None = None, starts_on: date | None = None,
+                        ends_on: date | None = None, branch: Identifier | None = None, method: str | None = None,
+                        q: Annotated[str, Query(max_length=100)] = "", offset: int = Query(0, ge=0),
+                        limit: int = Query(10, ge=1, le=100)):
+    rows = await payments(actor, member_id, starts_on, ends_on, branch, method, q)
+    return {"items": rows[offset:offset + limit], "total": len(rows)}
+
+
+@router.get("/finance/payments/export")
+async def payments_export(actor: Current, member_id: Identifier | None = None, starts_on: date | None = None,
+                          ends_on: date | None = None, branch: Identifier | None = None, method: str | None = None,
+                          q: Annotated[str, Query(max_length=100)] = ""):
+    actor.require("exports")
+    rows = await payments(actor, member_id, starts_on, ends_on, branch, method, q)
+    output = io.StringIO()
+    headers = ("created_at", "member_name", "branch_id", "description", "method", "reference", "amount", "currency")
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    for row in rows:
+        minor = row["amount_minor"]
+        values = {**row, "amount": f"{minor // 100}.{minor % 100:02d}"}
+        writer.writerow([csv_cell(values.get(key)) for key in headers])
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="payments.csv"'})
 
 
 @router.post("/finance/payments", status_code=201)
@@ -49,10 +99,47 @@ async def record_payment(payload: PaymentInput, actor: Current):
 
 
 @router.get("/finance/expenses")
-async def expenses(actor: Current):
+async def expenses(actor: Current, starts_on: date | None = None, ends_on: date | None = None,
+                   branch: Identifier | None = None, category: str | None = None,
+                   q: Annotated[str, Query(max_length=100)] = ""):
     actor.require("finance")
-    return sorted([row for row in await actor.store.find("expenses", actor.tenant_id) if actor.visible(row)],
-                  key=lambda row: row["incurred_on"], reverse=True)
+    if branch:
+        await branch_exists(actor, branch)
+    rows = await actor.store.find("expenses", actor.tenant_id)
+    query = q.strip().casefold()
+    return sorted([row for row in rows if actor.visible(row) and (not branch or row["branch_id"] == branch)
+                   and (not category or row["category"].casefold() == category.casefold())
+                   and (not query or query in " ".join(row.get(field) or "" for field in
+                                                      ("description", "category", "vendor", "reference")).casefold())
+                   and within(date.fromisoformat(row["incurred_on"]), starts_on, ends_on)],
+                  key=lambda row: (row["incurred_on"], row["created_at"]), reverse=True)
+
+
+@router.get("/finance/expenses/export")
+async def expenses_export(actor: Current, starts_on: date | None = None, ends_on: date | None = None,
+                          branch: Identifier | None = None, category: str | None = None,
+                          q: Annotated[str, Query(max_length=100)] = ""):
+    actor.require("exports")
+    rows = await expenses(actor, starts_on, ends_on, branch, category, q)
+    output = io.StringIO()
+    headers = ["incurred_on", "branch_id", "category", "description", "vendor", "reference", "amount", "currency", "notes"]
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    for row in rows:
+        minor = row["amount_minor"]
+        values = {**row, "amount": f"{minor // 100}.{minor % 100:02d}", "currency": actor.tenant["currency"]}
+        writer.writerow([csv_cell(values.get(key)) for key in headers])
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
+
+
+@router.get("/finance/expenses/page")
+async def expenses_page(actor: Current, starts_on: date | None = None, ends_on: date | None = None,
+                        branch: Identifier | None = None, category: str | None = None,
+                        q: Annotated[str, Query(max_length=100)] = "", offset: int = Query(0, ge=0),
+                        limit: int = Query(10, ge=1, le=100)):
+    rows = await expenses(actor, starts_on, ends_on, branch, category, q)
+    return {"items": rows[offset:offset + limit], "total": len(rows)}
 
 
 @router.post("/finance/expenses", status_code=201)
@@ -64,31 +151,61 @@ async def record_expense(payload: ExpenseInput, actor: Current):
     return await immutable(actor.store, "expenses", actor.tenant_id, payload.idempotency_key, data)
 
 
+@router.patch("/finance/expenses/{key}")
+async def correct_expense(key: Identifier, payload: ExpenseCorrection, actor: Current):
+    actor.require("finance")
+    changes = payload.model_dump(mode="json", exclude={"version", "reason"})
+
+    def apply(old):
+        actor.branch(old["branch_id"])
+        if old["version"] != payload.version:
+            raise Conflict("Expense changed. Refresh it before applying a correction.")
+        history = {"before": {field: old.get(field) for field in changes}, "reason": payload.reason,
+                   "changed_at": stamp(), "changed_by": actor.user["id"]}
+        return {**old, **changes, "corrections": [*old.get("corrections", []), history]}
+
+    updated = await actor.store.change("expenses", actor.tenant_id, key, apply)
+    if not updated:
+        missing()
+    await audit(actor.store, actor.tenant_id, actor.user["id"], "expense.corrected", key, reason=payload.reason)
+    return updated
+
+
 @router.get("/finance/report")
 async def finance_report(actor: Current, starts_on: date | None = None, ends_on: date | None = None,
                          branch: Identifier | None = None):
-    from zoneinfo import ZoneInfo
-    from .domain import parse_time
-
     actor.require("finance")
-    if branch:
-        await branch_exists(actor, branch)
     until = ends_on or local_today(actor.tenant)
     first = starts_on or until.replace(day=1)
     if first > until:
         raise HTTPException(422, "Start date is after the end date")
-    timezone = ZoneInfo(actor.tenant["timezone"])
-    ledger = [row for row in await payments(actor) if (not branch or row["branch_id"] == branch)
-              and first <= parse_time(row["created_at"]).astimezone(timezone).date() <= until]
-    costs = [row for row in await expenses(actor) if (not branch or row["branch_id"] == branch) and
-             first <= date.fromisoformat(row["incurred_on"]) <= until]
-    collections = sum(row["amount_minor"] for row in ledger)
-    spent = sum(row["amount_minor"] for row in costs)
-    methods = {method: sum(row["amount_minor"] for row in ledger if row["method"] == method)
-               for method in sorted({row["method"] for row in ledger})}
+    ledger = await payments(actor, starts_on=first, ends_on=until, branch=branch)
+    costs = await expenses(actor, first, until, branch)
+    methods, categories = Counter(), Counter()
+    incoming, outgoing = Counter(), Counter()
+    zone = ZoneInfo(actor.tenant["timezone"])
+    monthly = (until - first).days >= 93
+    for row in ledger:
+        key = parse_time(row["created_at"]).astimezone(zone).date().isoformat()
+        incoming[key[:7] if monthly else key] += row["amount_minor"]
+        methods[row["method"]] += row["amount_minor"]
+    labels = {}
+    for row in costs:
+        key = row["incurred_on"]
+        outgoing[key[:7] if monthly else key] += row["amount_minor"]
+        normalized = row["category"].casefold()
+        labels.setdefault(normalized, row["category"])
+        categories[normalized] += row["amount_minor"]
+    collections, spent = incoming.total(), outgoing.total()
+    # Fill small date ranges so zero-activity days are visible on the chart.
+    periods = sorted(incoming.keys() | outgoing.keys()) if monthly else [
+        (first + timedelta(days=offset)).isoformat() for offset in range((until - first).days + 1)]
+    trend = [{"period": key, "collected_minor": incoming[key], "expenses_minor": outgoing[key]} for key in periods]
     return {"starts_on": first, "ends_on": until, "currency": actor.tenant["currency"],
             "collected_minor": collections, "expenses_minor": spent, "cash_surplus_minor": collections - spent,
-            "by_method": methods, "payments": len(ledger)}
+            "by_method": methods, "payments": len(ledger), "expense_count": len(costs),
+            "by_category": [{"category": labels[key], "amount_minor": amount} for key, amount in categories.most_common()],
+            "trend": trend}
 
 
 @router.get("/finance/payments/{key}/invoice")
@@ -121,6 +238,7 @@ async def invoice(key: str, actor: Current):
 class Checkout(Input):
     member_id: Identifier | None = None
     plan_id: Identifier
+    quote_minor: int | None = Field(default=None, ge=0, le=2_000_000_000_000, strict=True)
 
 
 def signature(secret: str, body: bytes):
@@ -138,9 +256,11 @@ async def create_order(payload: Checkout, request: Request, actor: Current):
         raise HTTPException(503, "Online payments have not been configured")
     member = await actor.member(payload.member_id)
     plan = await actor.store.get("membership_plans", actor.tenant_id, payload.plan_id)
-    if not plan:
-        missing()
-    amount = plan["price_minor"]
+    if not plan or plan.get("retired"):
+        missing("Membership plan is unavailable")
+    amount = plan["price_minor"] + plan.get("joining_fee_minor", 0)
+    if payload.quote_minor is not None and payload.quote_minor != amount:
+        raise Conflict("This plan’s price changed. Review the latest total and try again.")
     currency = actor.tenant["currency"]
     if amount < 100 or currency != "INR":
         raise HTTPException(422, "Checkout currently supports INR memberships priced at ₹1 or more")

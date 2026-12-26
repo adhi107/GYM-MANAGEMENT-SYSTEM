@@ -6,7 +6,7 @@ from redis.exceptions import RedisError
 
 
 def public_catalogue_key(tenant: dict):
-    return f"formline:public-catalogue:v2:{tenant['id']}:{tenant['version']}"
+    return f"formline:public-catalogue:v5:{tenant['id']}:{tenant['version']}"
 
 
 async def read_catalogue(redis, tenant):

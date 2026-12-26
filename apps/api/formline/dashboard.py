@@ -8,8 +8,9 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from .auth import Current
-from .domain import Identifier, local_today, parse_time
-from .operations import attendance_state, branch_exists, membership_records, scoped_members, sessions_for
+from .domain import Identifier, local_today, now, parse_time
+from .operations import attendance_state, branch_exists, members_without_visits, membership_records, scoped_members, sessions_for
+from .workout_library import member_programs
 
 router = APIRouter(tags=["Dashboards"])
 
@@ -41,6 +42,9 @@ async def dashboard(actor: Current, days: int = Query(7, ge=2, le=90), branch: I
         progress = await actor.store.find("body_measurements", actor.tenant_id, member_id=member["id"]) if allowed(actor, "progress") else []
         plans = await actor.store.find("workout_plans", actor.tenant_id, member_id=member["id"]) if allowed(actor, "workouts") else []
         logs = await actor.store.find("workout_sessions", actor.tenant_id, member_id=member["id"]) if allowed(actor, "workouts") else []
+        programs = await member_programs(actor, member["id"]) if allowed(actor, "workouts") else []
+        classes = await actor.store.find("classes", actor.tenant_id) if allowed(actor, "classes") else []
+        instant = now()
         weights = sorted([row for row in progress if row["metric"] == "weight"], key=lambda row: row["measured_at"])
         visits = {day(row["check_in"]) for row in sessions}
         streak = 0
@@ -59,7 +63,11 @@ async def dashboard(actor: Current, days: int = Query(7, ge=2, le=90), branch: I
                 "live_session": next((r for r in reversed(sessions) if attendance_state(r) == "inside"), None),
                 "total_seconds": sum(durations), "average_seconds": sum(durations) // len(durations) if durations else 0,
                 "visits": len(sessions), "streak": streak, "workout_count": len(logs), "workout_plans": plans,
-                "weights": weights, "recent_sessions": list(reversed(sessions))[:5]}
+                "workout_programs": programs, "workouts_week": sum(day(row["created_at"]) >= today - timedelta(days=6) for row in logs),
+                "upcoming_class_bookings": sum(not row.get("cancelled_at") and member["id"] in row["booked"] and restrict(row)
+                                               and parse_time(row["starts_at"]) > instant
+                                               for row in classes),
+                "weights": weights, "recent_sessions": sorted(sessions, key=lambda row: row["check_in"], reverse=True)[:5]}
 
     members = [row for row in await scoped_members(actor) if restrict(row)] if allowed(actor, "members") else []
     member_ids = {row["id"] for row in members}
@@ -68,9 +76,12 @@ async def dashboard(actor: Current, days: int = Query(7, ge=2, le=90), branch: I
     costs = [row for row in await actor.store.find("expenses", actor.tenant_id) if restrict(row)] if allowed(actor, "finance") else []
     membership = await actor.store.find("memberships", actor.tenant_id) if allowed(actor, "memberships") else []
     terms = [item for row in membership if row["id"] in member_ids for item in membership_records(row, today)]
-    classes = [row for row in await actor.store.find("classes", actor.tenant_id) if restrict(row)
-               and day(row["starts_at"]) >= today] if allowed(actor, "classes") else []
+    instant = now()
+    classes = [row for row in await actor.store.find("classes", actor.tenant_id) if not row.get("cancelled_at") and restrict(row)
+               and parse_time(row["starts_at"]) > instant] if allowed(actor, "classes") else []
     counts = Counter(day(row["check_in"]) for row in sessions)
+    window_start = today - timedelta(days=days - 1)
+    previous = sum(count for when, count in counts.items() if window_start - timedelta(days=days) <= when < window_start)
     revenue = Counter()
     for payment in ledger:
         revenue[day(payment["created_at"])] += payment["amount_minor"]
@@ -84,17 +95,22 @@ async def dashboard(actor: Current, days: int = Query(7, ge=2, le=90), branch: I
     return {
         "scope": "gym", "date": today, "members": len(members),
         "active_members": sum(row["status"] == "active" for row in members),
-        "new_members_month": sum(row["joined_on"].startswith(month) for row in members),
+        "paused_members": sum(row["status"] in {"inactive", "suspended"} for row in members),
+        "members_without_visits": len(members_without_visits(members, sessions, actor.tenant, branch)) if allowed(actor, "attendance") else 0,
+        "previous_visits": previous,
+        "new_members_month": sum(row["joined_on"].startswith(month) and row["joined_on"] <= today.isoformat() for row in members),
         "new_members_today": sum(row["joined_on"] == today.isoformat() for row in members),
         "checkins_today": counts[today], "checkouts_today": sum(bool(r["check_out"]) and day(r["check_out"]) == today for r in sessions),
         "inside": sum(attendance_state(row) == "inside" for row in sessions),
         "average_seconds": sum(durations) // len(durations) if durations else 0,
-        "collected_month_minor": sum(amount for when, amount in revenue.items() if when.isoformat().startswith(month)),
-        "costs_month_minor": sum(row["amount_minor"] for row in costs if row["incurred_on"].startswith(month)),
+        "collected_month_minor": sum(amount for when, amount in revenue.items() if when <= today and when.isoformat().startswith(month)),
+        "costs_month_minor": sum(row["amount_minor"] for row in costs if row["incurred_on"].startswith(month)
+                                 and row["incurred_on"] <= today.isoformat()),
         "collected_today_minor": revenue[today], "expiring": upcoming,
         "expiry_counts": {n: sum(row["remaining_days"] <= n for row in upcoming) for n in (0, 3, 7, 15, 30)},
         "trend": trend, "recent_sessions": recent,
-        "upcoming_classes": [{k: row[k] for k in ("id", "title", "starts_at", "instructor", "capacity")}
+        "upcoming_classes": [{**{k: row[k] for k in ("id", "title", "starts_at", "instructor", "capacity")},
+                              "booked_count": len(row["booked"])}
                              for row in sorted(classes, key=lambda r: r["starts_at"])[:5]],
     }
 

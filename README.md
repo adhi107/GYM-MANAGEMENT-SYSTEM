@@ -19,9 +19,11 @@ docker compose up --build -d
 
 Copy `.env.example` to `.env` to override Compose defaults. See [deployment](docs/DEPLOYMENT.md) for service profiles, backup and restore.
 
+If another application already uses port 8080, set `FORMLINE_GATEWAY_PORT=8082` before starting Compose and open the workspace on port 8082. If you set a custom `FORMLINE_ALLOWED_ORIGINS`, include the new browser origin there.
+
 ### Demo accounts
 
-Open **Sign in** from the website header, then choose a demo account or enter the credentials below. Elite Fitness accounts use workspace code `elite-fitness`.
+Open **Sign in** from the website header, then choose a demo account below the sign-in button or enter the credentials below. The shortcut cards show the workspace each account opens. Elite Fitness accounts use workspace code `elite-fitness`.
 
 | Portal | Username | Password |
 | --- | --- | --- |
@@ -43,23 +45,24 @@ For production, sign in as the platform administrator with workspace code `_plat
 
 ## Running without Docker
 
-Install Node 22 and [uv](https://docs.astral.sh/uv/). In one PowerShell terminal run:
+Install Node 22 and [uv](https://docs.astral.sh/uv/). From the repository root, run `npm ci` on the first setup and then `npm run dev`. This starts or reuses the API on port 8000, waits for readiness, and starts the web development server on port 5173. The API reloads when its source changes. Local defaults enable demo accounts and mock checkout.
+
+To run the API and web server in separate PowerShell terminals, start the API with:
 
 ```powershell
 uv sync --project apps/api --python 3.12 --locked
 $env:FORMLINE_DEMO = "true"
 $env:FORMLINE_PAYMENT_PROVIDER = "mock"
-uv run --project apps/api uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --no-access-log
+uv run --project apps/api --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline --no-access-log
 ```
 
 In another terminal from the repository root run:
 
 ```powershell
-npm ci
-if ($LASTEXITCODE -eq 0) { npm run dev }
+npm run dev -w @formline/web
 ```
 
-For later runs, use `npm run dev`. On Windows, stop Vite and Expo before running `npm ci` again.
+Open [API readiness through the web server](http://127.0.0.1:5173/health) to confirm the browser can reach the updated backend. On Windows, stop Vite and Expo before running `npm ci` again.
 
 Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the API is ready. Submitting requests and signing in require the API on port 8000. The API uses a local SQLite file when `FORMLINE_DATABASE_URL` is unset. Use a MongoDB connection string for the production storage adapter. Set credentials and other deployment parameters through environment variables. Leave the signing secret unset only for a temporary local instance.
 
@@ -70,6 +73,24 @@ Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the 
 3. Sign in as that member. Replace the temporary password, check in, log a workout, check out, and record a progress measurement.
 4. Open Attendance and Finances in the owner portal. Review visits, post a cash payment and an expense, download a receipt, and check the cash report.
 5. Disable Progress in the platform portal. The member navigation refreshes, and the API denies direct Progress requests immediately.
+
+### Owner, trainer, and member tools
+
+- Open a member profile to deactivate, reactivate, archive, or change their trainer. Use the **Archived** status filter to find and restore archived profiles.
+- Open **Workouts → Workout library** to create or edit daily routines and seven-day rotations with rest days, including the starter templates. Choose a start date and an optional end date when assigning to members. Edits in **Member training** apply to upcoming sessions. Members use **Daily schedule** to check off exercises, mark sessions complete, and see how many are left.
+- Open **Nutrition → Meal plan library** to create, copy, edit, or archive daily, weekly, and monthly meal templates. Set portions, optional nutrition targets, and member notes. **Member meal plans** shows assignments and lets staff apply a template update to upcoming meals. Members can browse their schedule, download a grocery list on the web, and mark meals complete or skipped.
+- Open **Group classes → Schedule class** to reserve seats for selected members, set a duration and reminder, and optionally make the class invite-only. Members with an account receive reservations, reminders, and schedule changes in their in-app inbox when Notifications is enabled. The class schedule shows a live countdown to the start or end.
+- Long lists show page controls as records grow. Switch page size on the web for visit histories, member directories, ledgers, and data tables. Filters and exports apply to the full result set.
+
+### Super admin controls
+
+- Open **Gyms** to compare member seats, active members, subscriptions, and renewal dates. Select a gym to see registered, trial, inactive, suspended, and archived counts or open a filtered member directory. Archiving releases a seat while preserving the record.
+- Use **Modules** in a gym’s control panel to inherit its subscription settings or override individual modules. Overrides can expire automatically. Use **Module access** to compare a module across gyms.
+- **Subscription plans** can be shared or reserved for one gym. **Membership catalogue** controls the selected gym’s prices, joining fees, descriptions, and available plans.
+- Upload a PNG, JPEG, or WebP under **Branding** to display it on that gym’s sign-in, public catalogue, and workspace. The default mark appears when a gym has no uploaded logo.
+- **Branches** shows member counts by location. **Owners** creates accounts with temporary passwords. **Platform activity** records member-access changes, logo uploads, and other platform administration changes.
+- Select an overview metric to open its records with the date, branch, or status filter applied. Use **Finances → Cash flow analysis** to inspect payments and expenses by category, and use the expense ledger to repeat, correct, or export records.
+- Open **Memberships → Plans & pricing → Edit plan & pricing** to change a plan’s rate, joining fee, public description, inclusions, or availability. Prices apply to new sales, and price history records the previous rate and fee. Plans with the same public plan family appear together as duration options on that gym’s catalogue.
 
 ## Documentation
 

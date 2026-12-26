@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from redis.asyncio import Redis
 
-from . import auth, dashboard, extras, finance, operations, platform, profile
+from . import auth, branding, dashboard, extras, finance, nutrition, operations, platform, profile, workout_library
 from .config import Settings, settings
 from .fitness_zone import SLUG as FITNESS_ZONE, install_flyer_plans
 from .seed import demo_data
@@ -114,13 +114,14 @@ def create_app(config: Settings | None = None):
         await request.app.state.store.ready()
         if request.app.state.redis is not None:
             await request.app.state.redis.ping()
-        return {"status": "ready"}
+        return {"status": "ready", "api_revision": 2}
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
         return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
-    for router in (auth.router, platform.router, operations.router, finance.router, dashboard.router, extras.router, profile.router):
+    for router in (auth.router, platform.router, operations.router, finance.router, dashboard.router,
+                   extras.router, profile.router, workout_library.router, nutrition.router, branding.router):
         app.include_router(router, prefix="/api/v1")
     return app
 

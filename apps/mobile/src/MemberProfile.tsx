@@ -5,15 +5,17 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type {MemberProfile as MemberDetails} from '@formline/shared-types';
 import {api} from './client';
+import {PaginatedList,Pagination} from './Pagination';
 
 type Palette = {background:string;panel:string;text:string;muted:string;border:string;accent:string};
-const pageSize = 15;
+const pageSize = 10;
 const ranges = [{days:7,label:'7 days'}, {days:30,label:'30 days'}, {days:90,label:'90 days'}, {days:0,label:'All time'}];
 const price = (minor:number,currency:string) => new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(minor / 100);
 const duration = (seconds:number) => Math.floor(seconds / 60) + ' min';
 
-export default function MemberProfile({id, close, colors, timezone, currency, titleFont}: {
+export default function MemberProfile({id, close, colors, timezone, currency, titleFont, manage, onChange, openTraining}: {
   id:string;close:()=>void;colors:Palette;timezone?:string;currency:string;titleFont?:string;
+  manage:boolean;onChange:()=>void;openTraining?:()=>void;
 }) {
   const [details,setDetails] = useState<MemberDetails>();
   const [error,setError] = useState('');
@@ -21,7 +23,25 @@ export default function MemberProfile({id, close, colors, timezone, currency, ti
   const [days,setDays] = useState(30);
   const [page,setPage] = useState(0);
   const [retry,setRetry] = useState(0);
-  const [allPayments,setAllPayments] = useState(false);
+  const [confirmation,setConfirmation] = useState<'archive'|'deactivate'|'reactivate'|'restore'>();
+  const captions = {archive:'Archive member',deactivate:'Deactivate member',reactivate:'Reactivate member',restore:'Restore member'};
+
+  async function updateAccess() {
+    const path = '/members/'+encodeURIComponent(id);
+    setPending(true);
+    setError('');
+    try {
+      if (confirmation === 'archive') await api.delete(path);
+      else if (confirmation === 'restore') await api.post(path+'/restore');
+      else await api.patch(path,{status:confirmation === 'deactivate' ? 'inactive' : 'active'});
+      setConfirmation(undefined);
+      setRetry(value => value+1);
+      onChange();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Member access could not be changed.');
+      setPending(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -51,6 +71,8 @@ export default function MemberProfile({id, close, colors, timezone, currency, ti
   let body: ReactNode = null;
   if (details) {
     const {member,branch_name,trainer_name,memberships,attendance,fees} = details;
+    const archived = member.status === 'archived';
+    const access = archived ? 'restore' : ['active','trial'].includes(member.status) ? 'deactivate' : 'reactivate';
     body = <>
       <View style={card}>
         <Text accessibilityRole="header" style={[styles.name,{color:colors.text,fontFamily:titleFont}]}>{member.name}</Text>
@@ -63,28 +85,39 @@ export default function MemberProfile({id, close, colors, timezone, currency, ti
           {member.baseline_kg != null && label('Joining weight',member.baseline_kg + ' kg')}
         </View>
         {member.goal && label('Fitness goal',member.goal)}
+        {confirmation ? <View style={styles.record}>
+          {text(confirmation === 'archive' || confirmation === 'deactivate' ?
+            'Member sign-in will be disabled. Their history will be preserved.' : 'Return this member to the gym directory or enable their access.')}
+          <View style={styles.controls}>
+            <Control label="Cancel" colors={colors} disabled={pending} onPress={() => setConfirmation(undefined)}/>
+            <Control label={'Confirm '+captions[confirmation].toLowerCase()} colors={colors} selected disabled={pending} onPress={updateAccess}/>
+          </View>
+        </View> : <View style={styles.controls}>
+          {openTraining && !archived && <Control label="Member training" colors={colors} onPress={openTraining}/>}
+          {manage && <Control label={captions[access]} colors={colors} onPress={() => setConfirmation(access)}/>}
+          {manage && !archived && <Control label="Archive member" colors={colors} onPress={() => setConfirmation('archive')}/>}
+        </View>}
       </View>
       {memberships && <View style={card}>
         {heading('Memberships')}
         {!memberships.length && text('No membership records.')}
-        {memberships.map(term => <View key={term.id} style={[styles.record,{borderColor:colors.border}]}>
+        <PaginatedList items={memberships} colors={colors}>{items => items.map(term => <View key={term.id} style={[styles.record,{borderColor:colors.border}]}>
           <Text style={{color:colors.text,fontWeight:'700'}}>{term.plan_name}</Text>
           {text(formatDate(term.starts_on) + ' – ' + formatDate(term.ends_on))}
           {text(price(term.price_minor,currency) + ' · ' + term.status)}
+          {!!term.joining_fee_minor && text(price(term.joining_fee_minor,currency)+' joining fee')}
           {term.status === 'active' && text(term.remaining_days ? term.remaining_days + ' days left' : 'Last day today')}
-        </View>)}
+        </View>)}</PaginatedList>
       </View>}
       {fees && <View style={card}>
         {heading('Fees and payments')}
         {!!fees.payments.length && label('Total paid',Object.entries(fees.totals).map(([code, amount]) => price(amount,code)).join(' · '))}
         {!fees.payments.length && text('No payments recorded.')}
-        {(allPayments ? fees.payments : fees.payments.slice(0, 6)).map(payment => <View key={payment.id} style={[styles.record,{borderColor:colors.border}]}>
+        <PaginatedList items={fees.payments} colors={colors}>{items => items.map(payment => <View key={payment.id} style={[styles.record,{borderColor:colors.border}]}>
           <Text style={{color:colors.text,fontWeight:'700'}}>{payment.description} · {price(payment.amount_minor,payment.currency)}</Text>
           {text(formatDate(payment.created_at) + ' · ' + payment.method)}
           {payment.reference && text('Reference ' + payment.reference)}
-        </View>)}
-        {fees.payments.length > 6 && <Control label={allPayments ? 'Show recent payments' : 'Show all payments'}
-          colors={colors} onPress={() => setAllPayments(!allPayments)}/>}
+        </View>)}</PaginatedList>
       </View>}
       {attendance && <View style={card}>
         {heading('Attendance history')}
@@ -101,10 +134,7 @@ export default function MemberProfile({id, close, colors, timezone, currency, ti
           {text(visit.check_out ? 'Checked out ' + formatDate(visit.check_out,true) : 'No checkout recorded')}
           {visit.duration_seconds != null && text(duration(visit.duration_seconds))}
         </View>)}
-        {attendance.total > pageSize && <View style={styles.controls}>
-          <Control label="Newer" colors={colors} disabled={pending || page === 0} onPress={() => setPage(page - 1)}/>
-          <Control label="Older" colors={colors} disabled={pending || (page + 1) * pageSize >= attendance.total} onPress={() => setPage(page + 1)}/>
-        </View>}
+        <Pagination page={page} size={pageSize} total={attendance.total} colors={colors} onPage={setPage} disabled={pending}/>
       </View>}
     </>;
   }

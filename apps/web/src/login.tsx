@@ -1,16 +1,19 @@
 import {useEffect, useState} from 'react';
-import {ArrowDown, ArrowRight, ArrowUpRight, Building2, Dumbbell, Eye, EyeOff, HeartPulse,
+import type {CSSProperties} from 'react';
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Building2, Dumbbell, Eye, EyeOff, HeartPulse,
   LockKeyhole, Mail, MapPin, Moon, Sun, UserRound} from 'lucide-react';
 import type {Session} from '@formline/shared-types';
 import {business} from '@formline/shared-types/branding';
+import {groupPlans} from '@formline/shared-types/plans';
 import {workspaceCodePattern} from '@formline/api-client';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {useForm, useWatch} from 'react-hook-form';
 import {zodResolver} from '@hookform/resolvers/zod';
 import {z} from 'zod';
 import {api, useApp} from './state';
-import {MembershipCatalogue, MembershipCheckout, TrialDialog, usePublicGym} from './public-gym';
-import {Brand, ErrorState, FormDialog} from './ui';
+import {MembershipCatalogue, MembershipCheckout, PublicMemberTools, TrialDialog, usePublicGym} from './public-gym';
+import {Brand, ErrorState, FormDialog, money, useData} from './ui';
+import {BackendStatus} from './backend-status';
 
 const schema = z.object({
   username: z.string().trim().min(1, 'Enter your username or email'),
@@ -20,19 +23,21 @@ const schema = z.object({
 });
 
 const demos = [
-  {role: 'Gym owner', user: 'owner'}, {role: 'Member', user: 'customer'},
-  {role: 'Trainer', user: 'trainer'}, {role: 'Super admin', user: 'superadmin'},
-  {role: 'Fitness Zone owner', user: 'fitness-zone-owner'},
+  {role:'Fitness Zone owner',user:'fitness-zone-owner',tenant:business.code,workspace:'Fitness Zone Attili'},
+  {role:'Gym owner',user:'owner',tenant:'elite-fitness',workspace:'Elite Fitness'},
+  {role:'Trainer',user:'trainer',tenant:'elite-fitness',workspace:'Elite Fitness'},
+  {role:'Member',user:'customer',tenant:'elite-fitness',workspace:'Elite Fitness'},
+  {role:'Super admin',user:'superadmin',tenant:'_platform',workspace:'Platform'},
 ];
 
-function SignInForm({code, name}: {code?: string; name?: string}) {
+function SignInForm({code, name, navigate}: {code?: string; name?: string; navigate?: (href:string)=>void}) {
   const [error, setError] = useState<unknown>(null);
   const [show, setShow] = useState(false);
   const [workspace, setWorkspace] = useState(false);
   const [pending, setPending] = useState(false);
   const session = useApp(state => state.session);
   const client = useQueryClient();
-  const options = useQuery({queryKey: ['login-options'], queryFn: () => api.get<{demo: boolean}>('/auth/options'), enabled: !code});
+  const options = useQuery({queryKey: ['login-options'], queryFn: () => api.get<{demo: boolean}>('/auth/options')});
   const {register, handleSubmit, control, formState: {errors}} = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema), defaultValues: {username: '', password: '', tenant: code ?? '', remember: true},
   });
@@ -43,8 +48,13 @@ function SignInForm({code, name}: {code?: string; name?: string}) {
     setPending(true);
     try {
       client.removeQueries({predicate: query => query.queryKey[0] !== 'login-options'});
-      await api.login({...values, tenant: values.tenant || fallbackTenant});
-      window.location.hash = 'overview';
+      const signedIn = await api.login({...values, tenant: values.tenant || fallbackTenant});
+      if (code && code !== signedIn.user.tenant_id && navigate) {
+        const tenant = signedIn.user.tenant_id;
+        navigate(tenant === '_platform' ? '/?signin=1#overview' : '/?workspace='+encodeURIComponent(tenant)+'#overview');
+      } else {
+        window.location.hash = 'overview';
+      }
     } catch (cause) {
       setError(cause);
     } finally {
@@ -98,10 +108,10 @@ function SignInForm({code, name}: {code?: string; name?: string}) {
     </form>
     {options.data?.demo && <section className="entry-demo" aria-labelledby="demo-title">
       <h3 id="demo-title">Try a demo account</h3>
-      <div>{demos.map(demo => <button className="entry-button entry-outline" key={demo.user} disabled={pending} onClick={() =>
-        signIn({username:demo.user,password:'12345',tenant:demo.user === 'superadmin' ? '' :
-          demo.user === 'fitness-zone-owner' ? business.code : 'elite-fitness',remember:false})}>
-        {demo.role}<ArrowUpRight size={14}/></button>)}</div>
+      <div>{demos.map(demo => <button className="entry-button entry-outline" type="button" key={demo.user} disabled={pending}
+        aria-label={demo.role} title={demo.workspace} onClick={() =>
+          signIn({username:demo.user,password:'12345',tenant:demo.tenant,remember:false})}>
+        <span>{demo.role}<small aria-hidden="true">{demo.workspace}</small></span><ArrowUpRight size={14} aria-hidden="true"/></button>)}</div>
     </section>}
   </section>;
 }
@@ -117,24 +127,34 @@ export default function Login({code, landing = false, planId, onSignIn}: {
   const query = usePublicGym(catalogueCode);
   const gym = query.data;
   const scopedCode = code && workspaceCodePattern.test(code) ? code : undefined;
+  const brand = useData<{name:string;slug:string;accent:string;logo_url:string|null}>(scopedCode ? '/public/'+encodeURIComponent(scopedCode)+'/branding' : null);
+  const shownBrand = brand.data ?? (gym ? {...gym,slug:catalogueCode} : scopedCode ? {name:scopedCode,slug:scopedCode} : undefined);
+  const brandHref = scopedCode ? '/?gym='+encodeURIComponent(scopedCode) : '/';
   const signInLink = scopedCode ? '/?workspace=' + encodeURIComponent(scopedCode) : '/?signin=1';
   const plansLink = landing && !planId ? '#memberships' : (scopedCode ? '/?gym=' + encodeURIComponent(scopedCode) : '/') + '#memberships';
   const signedIntoGym = session && session.user.tenant_id === catalogueCode;
   const isBusiness = catalogueCode === business.code;
   const signInText = signedIntoGym ? 'Workspace' : 'Sign in';
   const canBookTrial = !!gym?.trial_booking && gym.branches.length > 0;
+  const publicPage = landing && !planId;
+  const plans = gym?.plans ?? [];
+  const planCount = groupPlans(plans).length;
+  const lowest = plans.reduce((total,plan) => Math.min(total,plan.price_minor+plan.joining_fee_minor),Infinity);
 
   useEffect(() => {
-    document.title = (gym?.name ?? business.name) + (planId ? ' | Membership checkout' : landing ? ' | Gym & memberships' : ' | Sign in');
-  }, [gym,landing,planId]);
+    document.title = (shownBrand?.name ?? business.name) + (planId ? ' | Membership checkout' : landing ? ' | Gym & memberships' : ' | Sign in');
+  }, [shownBrand?.name,landing,planId]);
   useEffect(() => {
     const target = window.location.hash.slice(1);
-    if (target === 'memberships' || target === 'about-gym' || target === 'sign-in') document.getElementById(target)?.scrollIntoView();
-  }, []);
+    if (['memberships','about-gym','sign-in','member-tools','locations'].includes(target)) {
+      document.getElementById(target)?.scrollIntoView();
+    }
+  }, [!!gym]);
 
-  return <div className="entry">
+  return <div className={'entry'+(publicPage ? ' entry-gym-page' : '')}
+    style={publicPage && gym ? {'--gym-accent':gym.accent} as CSSProperties : undefined}>
     <header className="entry-header">
-      <Brand href="/"/>
+      <Brand href={brandHref} gym={shownBrand}/>
       <nav aria-label="Website">
         {isBusiness && landing && !planId && <a href="#about-gym" className="entry-nav-memberships">About</a>}
         <a href={plansLink} className="entry-nav-memberships">Memberships</a>
@@ -150,22 +170,37 @@ export default function Login({code, landing = false, planId, onSignIn}: {
         </button>
       </nav>
     </header>
+    <BackendStatus publicPage={publicPage}/>
     {planId ? <MembershipCheckout key={planId} code={catalogueCode} planId={planId} query={query}/> : <main className={'entry-main' + (landing ? ' entry-landing' : ' entry-login-page')}>
       <div className="entry-top">
         <section className="entry-hero" aria-labelledby="entry-title">
+          {publicPage && <div className={'entry-hero-media'+(isBusiness ? ' entry-hero-media-business' : '')} aria-hidden="true"/>}
           <div className="entry-hero-copy">
-            <p className="entry-hero-kicker"><span/>{isBusiness ? 'Unisex gym in Attili, Andhra Pradesh' : 'Gym memberships'}</p>
-            <h1 id="entry-title">{isBusiness ? business.name : gym?.name ?? 'Find your gym'}</h1>
-            <p>{isBusiness ? 'Cardio, strength training, bodybuilding and personal training.' : 'Compare memberships and find the right place to train.'}</p>
+            <p className="entry-hero-kicker"><MapPin size={15} aria-hidden="true"/>
+              {isBusiness ? 'Attili, Andhra Pradesh' : gym?.branches.length === 1 ? gym.branches[0].name : 'Gym memberships'}
+            </p>
+            <h1 id="entry-title">{shownBrand?.name ?? (isBusiness ? business.name : 'Find your gym')}</h1>
+            <p>{isBusiness ? 'Strength, cardio, and personal training in an air-conditioned gym.' :
+              'Explore memberships, compare durations, and find a gym location that works for you.'}</p>
             <div className="entry-hero-actions">
               <a className="entry-button entry-hero-button" href={plansLink}>View membership plans<ArrowDown size={17}/></a>
-              {landing && canBookTrial && <button className="entry-button entry-hero-button" onClick={() => setTrial(true)}>Request a trial<ArrowRight size={16}/></button>}
+              {publicPage && canBookTrial && <button className="entry-button entry-hero-secondary" onClick={() => setTrial(true)}>Request a trial<ArrowRight size={16}/></button>}
+              {publicPage && isBusiness && <a className="entry-button entry-hero-secondary" href="#about-gym">Explore the gym<ArrowUpRight size={16}/></a>}
             </div>
           </div>
+          {publicPage && gym && planCount > 0 && <dl className="entry-hero-facts">
+            <div><dt>Memberships from</dt><dd>{money(lowest,gym.currency)}</dd></div>
+            <div><dt>Plan types</dt><dd>{planCount}</dd></div>
+            {!!gym.branches.length && <div><dt>Locations</dt><dd><a href="#locations">{gym.branches.length === 1 ? gym.branches[0].name : gym.branches.length}</a></dd></div>}
+          </dl>}
         </section>
-        {!landing && <SignInForm code={scopedCode} name={gym?.name}/>}
+        {!landing && <div className="entry-sign-in-stack">
+          <a className="entry-mobile-back" href={plansLink}><ArrowLeft size={16} aria-hidden="true"/>Back to membership plans</a>
+          <SignInForm code={scopedCode} name={shownBrand?.name} navigate={onSignIn}/>
+        </div>}
       </div>
       {landing && <MembershipCatalogue code={catalogueCode} query={query}/>}
+      {landing && gym && <PublicMemberTools gym={gym} signInLink={signInLink}/>}
       {landing && isBusiness && <section id="about-gym" className="entry-gym-details" aria-labelledby="gym-details-title">
         <div><h2 id="gym-details-title">About the gym</h2>
           <p>Fitness Zone is an air-conditioned unisex gym in Attili, Andhra Pradesh.</p>
@@ -180,7 +215,7 @@ export default function Login({code, landing = false, planId, onSignIn}: {
         </a>
       </section>}
     </main>}
-    <footer className="entry-footer"><Brand href="/"/>{isBusiness && <a href={business.instagram} target="_blank" rel="noreferrer">Instagram <ArrowUpRight size={14}/></a>}</footer>
+    <footer className="entry-footer"><Brand href={brandHref} gym={shownBrand}/>{isBusiness && <a href={business.instagram} target="_blank" rel="noreferrer">Instagram <ArrowUpRight size={14}/></a>}</footer>
     {trial && gym && scopedCode && <TrialDialog code={scopedCode} gym={gym} close={() => setTrial(false)}/>}
   </div>;
 }
@@ -189,7 +224,7 @@ export default function Login({code, landing = false, planId, onSignIn}: {
 export function PasswordGate() {
   const session = useApp(state => state.session);
   const [error, setError] = useState<unknown>(null);
-  return <main className="gate"><Brand/><h1>Secure your account</h1><p>Set a new password for {session?.user.username}.</p>
+  return <main className="gate"><Brand gym={session?.tenant ?? {name:'Platform Admin'}}/><h1>Secure your account</h1><p>Set a new password for {session?.user.username}.</p>
     <FormDialog title="Change temporary password" onClose={() => {if (useApp.getState().session?.user.must_change_password) void api.logout().catch(setError);}} submit="Change password" fields={[
       {name:'current',label:'Temporary password',type:'password',minLength:1},
       {name:'password',label:'New password',type:'password',hint:'Use at least 14 characters.'},
