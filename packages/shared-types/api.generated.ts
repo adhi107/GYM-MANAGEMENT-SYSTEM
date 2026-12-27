@@ -206,6 +206,12 @@ export type Meal = {
   "title": string;
 };
 
+export type MealPlanPreview = {
+  "draft": NutritionTemplateInput;
+  "unmatched_foods": number;
+  "warnings": Array<string>;
+};
+
 export type MealTracking = {
   "assignment_id": string;
   "note"?: string;
@@ -386,7 +392,7 @@ export type Product = {
 };
 
 export type ProgramEdit = {
-  "cadence"?: "daily" | "weekly";
+  "cadence"?: "daily" | "weekly" | "two_week" | "four_week";
   "ends_on"?: string | null;
   "exercises": Array<Exercise>;
   "focus": string;
@@ -436,7 +442,7 @@ export type SubscriptionInput = {
 };
 
 export type Template = {
-  "cadence"?: "daily" | "weekly";
+  "cadence"?: "daily" | "weekly" | "two_week" | "four_week";
   "exercises": Array<Exercise>;
   "focus": string;
   "level": string;
@@ -445,7 +451,7 @@ export type Template = {
 };
 
 export type TemplateEdit = {
-  "cadence"?: "daily" | "weekly";
+  "cadence"?: "daily" | "weekly" | "two_week" | "four_week";
   "exercises": Array<Exercise>;
   "focus": string;
   "level": string;

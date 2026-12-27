@@ -1,4 +1,15 @@
 :root {
+  --font-body:'Public Sans Variable','Inter Variable',system-ui,sans-serif;
+  --font-display:'Manrope Variable','Public Sans Variable',system-ui,sans-serif;
+  --type-body:.9375rem;
+  --type-small:.875rem;
+  --type-quiet:.8125rem;
+  --space-2:.5rem;
+  --space-3:.75rem;
+  --space-4:1rem;
+  --space-5:1.25rem;
+  --space-6:1.5rem;
+  --space-8:2rem;
   --bg:#080808;
   --sidebar:#050505;
   --surface:#141414;

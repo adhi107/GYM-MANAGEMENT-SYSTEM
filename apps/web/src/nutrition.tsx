@@ -1,12 +1,13 @@
 import {useState} from 'react';
-import {ArrowRight, CalendarDays, Check, Copy, Pencil, Plus, Search, UsersRound, Utensils} from 'lucide-react';
+import {ArrowRight, CalendarDays, Check, Copy, Pencil, Plus, Search, Upload, UsersRound, Utensils} from 'lucide-react';
 import {checkoutRequestId} from '@formline/api-client';
-import type {Identity, MealFood, MealSlot, MealStatus, NutritionAssignment, NutritionCadence, NutritionDay, NutritionMeal, NutritionSchedule, NutritionTemplate} from '@formline/shared-types';
+import type {Identity, MealFood, MealSlot, MealStatus, NutritionAssignment, NutritionCadence, NutritionDay, NutritionDraft, NutritionMeal, NutritionSchedule, NutritionTemplate} from '@formline/shared-types';
 import {BranchFilter, changeFilters, daysBefore, localDate, MemberSelector, route, useAction} from './page-tools';
 import type {PageParams} from './page-tools';
 import {MemberMultiPicker} from './member-multi-picker';
 import type {Candidate} from './member-multi-picker';
 import {FoodPicker} from './health-tools';
+import {MealPlanImport} from './meal-plan-import';
 import {portionLabel,validPortion} from '@formline/shared-types/health-tools';
 import {api, downloadTable, useApp} from './state';
 import {dateText, Dialog, DownloadButton, Empty, ErrorState, FormDialog, Loading, PageHeader, Panel, Status, useData} from './ui';
@@ -36,7 +37,8 @@ export function Nutrition({identity,params}: {identity:Identity;params:PageParam
   const [query,setQuery] = useState('');
   const [cadence,setCadence] = useState('');
   const [archived,setArchived] = useState(false);
-  const [editor,setEditor] = useState<{source?:NutritionTemplate;copy?:boolean}>();
+  const [editor,setEditor] = useState<{source?:NutritionTemplate;copy?:boolean;draft?:NutritionDraft}>();
+  const [importing,setImporting] = useState(false);
   const [preview,setPreview] = useState<NutritionTemplate>();
   const [assign,setAssign] = useState<NutritionTemplate>();
   const [availability,setAvailability] = useState<NutritionTemplate>();
@@ -49,7 +51,10 @@ export function Nutrition({identity,params}: {identity:Identity;params:PageParam
     <PageHeader title={own ? 'My nutrition' : 'Nutrition'} caption={own ? 'See your meal plan, prep your groceries, and log meals as you go.' :
       'Create reusable meal plans, schedule them for members, and review adherence.'}
       actions={<><a className="button secondary" href="#health-tools">Food lookup &amp; BMI</a>
-        {!own && tab === 'library' && <button className="button primary" onClick={() => setEditor({})}><Plus size={17}/>Create meal plan</button>}</>}/>
+        {!own && tab === 'library' && <>
+          <button className="button secondary" onClick={() => setImporting(true)}><Upload size={17}/>Import plan</button>
+          <button className="button primary" onClick={() => setEditor({})}><Plus size={17}/>Create meal plan</button>
+        </>}</>}/>
     {!own && <nav className="module-nav" aria-label="Nutrition views">
       <a className="button secondary" href={'#'+route('nutrition',{tab:'library',member})} aria-current={tab === 'library' ? 'page' : undefined}>Meal plan library</a>
       <a className="button secondary" href={'#'+route('nutrition',{tab:'schedule',member})} aria-current={tab === 'schedule' ? 'page' : undefined}>Member meal plans</a>
@@ -91,6 +96,9 @@ export function Nutrition({identity,params}: {identity:Identity;params:PageParam
     </Panel>}
     {tab === 'schedule' && (own || member ? <MealSchedule key={member ?? 'own'} own={own} member={member} today={today}/> :
       <Panel title="Member meal plans"><Empty title="Choose a member to review their meal plan"/></Panel>)}
+    {importing && <MealPlanImport close={() => setImporting(false)} onReview={draft => {
+      setImporting(false);setEditor({draft});
+    }}/>}
     {editor && <MealPlanEditor {...editor} close={() => setEditor(undefined)}/>}
     {preview && <MealPreview template={preview} close={() => setPreview(undefined)}/>}
     {assign && <AssignMeals template={assign} member={member} today={today} close={() => setAssign(undefined)}/>}
@@ -128,12 +136,13 @@ function MealPreview({template,close}: {template:NutritionTemplate;close:()=>voi
   </Dialog>;
 }
 
-function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:boolean;close:()=>void}) {
-  const [cadence,setCadence] = useState<NutritionCadence>(source?.cadence ?? 'daily');
-  const [title,setTitle] = useState(source ? source.title+(copy ? ' copy' : '') : '');
-  const [day,setDay] = useState(1);
+function MealPlanEditor({source,copy,draft,close}: {source?:NutritionTemplate;copy?:boolean;draft?:NutritionDraft;close:()=>void}) {
+  const initial = draft ?? source;
+  const [cadence,setCadence] = useState<NutritionCadence>(initial?.cadence ?? 'daily');
+  const [title,setTitle] = useState(initial ? initial.title+(copy ? ' copy' : '') : '');
+  const [day,setDay] = useState(initial?.meals[0]?.day ?? 1);
   const [target,setTarget] = useState(2);
-  const [meals,setMeals] = useState<DraftMeal[]>(() => source?.meals.map(row => ({...row,key:checkoutRequestId()})) ?? []);
+  const [meals,setMeals] = useState<DraftMeal[]>(() => initial?.meals.map(row => ({...row,key:checkoutRequestId()})) ?? []);
   const [foodPicker,setFoodPicker] = useState<{mealKey:string;replace?:number;query?:string}>();
   const editing = source && !copy;
   const action = useAction();
@@ -148,7 +157,7 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
     setMeals(rows => rows.map(row => row.key === mealKey ? {...row,foods:change(row.foods),
       calories:null,protein_g:null,carbs_g:null,fat_g:null} : row));
   }
-  return <><Dialog title={editing ? 'Edit meal plan' : 'Create meal plan'} onClose={close}>
+  return <><Dialog title={editing ? 'Edit meal plan' : draft ? 'Review imported meal plan' : 'Create meal plan'} onClose={close}>
     <form className="dialog-form" onSubmit={async event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
@@ -164,12 +173,13 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
       if (saved) close();
     }}>
       {editing && source.built_in && <p className="quiet">Edit this starter plan for your gym. Apply the latest template from a member’s assignments to update their future meals.</p>}
+      {draft && <p className="quiet">Check the meals and portions before saving. Use Match to food list to verify imported foods with incomplete nutrition data.</p>}
       <div className="form-grid">
         <label className="form-wide">Plan name<input required maxLength={120} value={title} onChange={event => setTitle(event.target.value)}/></label>
         <label>Repeat cycle<select value={cadence} onChange={event => {setCadence(event.target.value as NutritionCadence);setDay(1);setTarget(2);}}>
           <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
-        <label>Focus<input name="focus" defaultValue={source?.focus} maxLength={120} placeholder="For example, balanced vegetarian"/></label>
-        <label className="form-wide">Plan notes<textarea name="notes" defaultValue={source?.notes} rows={2} maxLength={500}/></label>
+        <label>Focus<input name="focus" defaultValue={initial?.focus} maxLength={120} placeholder="For example, balanced vegetarian"/></label>
+        <label className="form-wide">Plan notes<textarea name="notes" defaultValue={initial?.notes} rows={2} maxLength={500}/></label>
       </div>
       {hasOutOfRange && <div className="feature-row"><p>Some meals fall outside this cycle.</p><button type="button" className="button secondary small"
         onClick={() => setMeals(rows => rows.filter(row => row.day <= cycles[cadence]))}>Remove out-of-range meals</button></div>}

@@ -57,9 +57,9 @@ dialog.more-sheet {
 html:has(.more-sheet[open]) { overflow: hidden; }
 .more-sheet .dialog-head { flex: 0 0 auto; padding: 10px 17px 9px; }
 .more-sheet .dialog-head h2 {
-  font-family: 'Barlow Condensed', 'Manrope Variable', sans-serif;
-  font-size: 34px;
-  line-height: 1;
+  font-family: var(--font-display);
+  font-size: 25px;
+  line-height: 1.2;
   letter-spacing: -.01em;
 }
 .more-sheet .dialog-head .icon-button { width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 50%; }
@@ -162,8 +162,8 @@ html:has(.more-sheet[open]) { overflow: hidden; }
   .account-wrapper { padding-left: 4px; margin-left: 2px; }
 
   .content {
-    gap: 14px;
-    padding: 18px 14px calc(87px + env(safe-area-inset-bottom));
+    gap: 17px;
+    padding: 20px 14px calc(87px + env(safe-area-inset-bottom));
   }
 
   .page-header h1 { font-size: 30px; }

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from openpyxl import Workbook
 from pymongo import AsyncMongoClient
 from PIL import Image
 
@@ -49,6 +50,68 @@ async def login(client, username, password="12345", tenant=None):
 
 def auth(session):
     return {"Authorization": "Bearer " + session["access_token"]}
+
+
+@pytest.mark.asyncio
+async def test_meal_import_previews_excel_and_csv_before_saving(service):
+    _, client = service
+    coach = auth(await login(client, "trainer", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    root = "/api/v1/nutrition/templates"
+    before = (await client.get(root, headers=coach)).json()
+    book = Workbook()
+    book.active.append(["Day", "Breakfast", "Lunch"])
+    book.active.append(["Monday", "100 g Bananas, raw", "Homemade stew | 1 bowl"])
+    book.active.append(["Wednesday", "Bananas, raw 250 g"])
+    data = BytesIO()
+    book.save(data)
+    book.close()
+    payload = {"params": {"filename": "Training menu.xlsx"}, "content": data.getvalue()}
+    assert (await client.post(root+"/import-preview", headers=member, **payload)).status_code == 403
+    response = await client.post(root+"/import-preview", headers=coach, **payload)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    draft = preview["draft"]
+    assert draft["title"] == "Training menu" and draft["cadence"] == "weekly"
+    assert preview["unmatched_foods"] == 1 and preview["warnings"]
+    assert draft["meals"][0]["calories"] == 89
+    assert draft["meals"][1]["foods"][0]["portion"] == "1 bowl"
+    assert draft["meals"][2]["calories"] == 222.5
+    assert (await client.get(root, headers=coach)).json() == before
+    assert (await client.post(root, headers=coach, json=draft)).status_code == 201
+
+    csv = b"Day,Meal,Food,Grams,FDC ID\n1,Breakfast,Bananas raw,100,173944"
+    imported = await client.post(root+"/import-preview", headers=coach, params={"filename": "Daily.csv"}, content=csv)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["draft"]["meals"][0]["foods"][0]["fdc_id"] == 173944
+    rejected = await client.post(root+"/import-preview", headers=coach, params={"filename": "Broken.xlsx"}, content=csv)
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("cadence", "length"), [("two_week", 14), ("four_week", 28)])
+async def test_extended_workout_rotations_repeat_and_respect_end_dates(service, cadence, length):
+    _, client = service
+    coach = auth(await login(client, "trainer", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    root = "/api/v1/workouts"
+    schedule = (await client.get(root+"/schedule", headers=member)).json()
+    start = date.fromisoformat(schedule["today"])
+    routine = await client.post(root+"/templates", headers=coach, json={
+        "title": "Training rotation", "focus": "Mobility", "level": "Beginner", "cadence": cadence,
+        "exercises": [{"title": "Walk", "day": 1, "sets": 1, "reps": 1},
+                      {"title": "Stretch", "day": length, "sets": 1, "reps": 1}],
+    })
+    assert routine.status_code == 201, routine.text
+    assigned = await client.post(root+"/templates/"+routine.json()["id"]+"/assign", headers=coach, json={
+        "member_ids": ["maya"], "starts_on": start.isoformat(), "ends_on": (start+timedelta(days=length)).isoformat(),
+    })
+    assert assigned.status_code == 200, assigned.text
+    schedule = (await client.get(root+"/schedule", headers=member, params={"days": length+2})).json()
+    assignment = assigned.json()["assigned"][0]["id"]
+    days = [[workout["exercises"][0]["title"] for workout in day["workouts"] if workout["id"] == assignment]
+            for day in schedule["days"]]
+    assert days == [["Walk"], *([[]] * (length-2)), ["Stretch"], ["Walk"], []]
 
 
 async def provision(client, admin, slug):

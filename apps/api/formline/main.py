@@ -12,14 +12,14 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from redis.asyncio import Redis
 
-from . import auth, branding, dashboard, equipment, extras, finance, food_reference, nutrition, operations, platform, profile, workout_library
+from . import auth, branding, dashboard, equipment, extras, finance, food_reference, meal_import, nutrition, operations, platform, profile, workout_library
 from .config import Settings, settings
 from .fitness_zone import SLUG as FITNESS_ZONE, install_flyer_plans
 from .seed import demo_data
 from .store import PLATFORM, Conflict, Store
 
 logger = logging.getLogger("uvicorn.error.formline")
-API_REVISION = 3
+API_REVISION = 4
 requests = Counter("formline_http_requests", "Completed API requests", ("method", "status"))
 latency = Histogram("formline_http_duration_seconds", "API request duration", ("method",))
 
@@ -126,7 +126,7 @@ def create_app(config: Settings | None = None):
 
     for router in (auth.router, platform.router, operations.router, finance.router, dashboard.router,
                    extras.router, profile.router, workout_library.router, nutrition.router, branding.router,
-                   equipment.router, food_reference.router):
+                   equipment.router, food_reference.router, meal_import.router):
         app.include_router(router, prefix="/api/v1")
     return app
 

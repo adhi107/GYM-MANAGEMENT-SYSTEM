@@ -1,20 +1,23 @@
-.health-tools-grid { align-items: start; }
-.health-food-results { display: grid; gap: .45rem; max-height: 23rem; overflow-y: auto; padding: .25rem; }
-.health-food-choice { display: grid; gap: .25rem; text-align: start; cursor: pointer; color: var(--text); }
-.health-food-choice[aria-pressed="true"] { border-color: var(--tenant-accent); }
-.health-food-choice small, .health-page-controls { color: var(--muted); }
-.health-page-controls { margin-block-start: .75rem; }
-.health-portion { display: grid; gap: .3rem; max-width: 15rem; margin-block: .8rem; }
-.health-nutrient-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; }
-.health-nutrient-summary > div { padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .65rem; }
-.health-nutrient-summary dt { color: var(--muted); font-size: .8rem; }
-.health-nutrient-summary dd { margin: .25rem 0 0; font-weight: 700; }
 .meal-foods, .detail-stack { display: grid; gap: .6rem; }
 .meal-foods h3 { margin: 0; }
 .meal-food-row { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; }
 .meal-food-row strong { flex: 1 1 12rem; }
 .meal-food-row label { max-width: 9rem; }
 .detail-stack dd { margin: .2rem 0 .8rem; }
+
+.meal-import-dialog { width: min(780px, calc(100vw - 24px)); }
+.meal-import-body { gap: 19px; }
+.meal-import-drop { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 16px; border: 1px dashed var(--border); border-radius: 14px; background: var(--bg); }
+.meal-import-drop > div { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.meal-import-drop p, .meal-import-example p, .meal-import-preview-head p { color: var(--muted); font-size: var(--type-small); }
+.meal-import-icon { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 12px; color: var(--chart-income); background: var(--tint); }
+.meal-import-example { display: grid; gap: 7px; }
+.meal-import-preview { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 13px; }
+.meal-import-preview-head { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
+.meal-import-preview table { white-space: normal; }
+.meal-import-preview td { min-width: 0; overflow-wrap: anywhere; }
+.meal-import-preview th:first-child { width: 3.5rem; }
+.meal-import-warnings { margin: 0; padding: 10px 12px 10px 30px; background: var(--raised); border-radius: 8px; color: var(--muted); font-size: var(--type-small); }
 
 .equipment-catalogue-dialog { width: min(960px, calc(100vw - 24px)); }
 .equipment-catalogue-body { gap: 16px; }
@@ -152,6 +155,31 @@
 .workout-checklist .checkbox { padding: .5rem; border-radius: 8px; background: var(--raised); }
 .workout-checklist .checkbox input { flex: 0 0 auto; }
 .workout-checklist .checkbox small { color: var(--muted); display: block; }
+
+.workout-editor-dialog { width: min(820px, calc(100vw - 24px)); }
+.workout-options { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.workout-options legend { margin-bottom: 10px; padding: 0; font-weight: 700; }
+.workout-cycle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.workout-cycle-option { display: flex; align-items: flex-start; gap: 11px; padding: 14px; border: 1px solid var(--border); border-radius: 13px; background: var(--raised); cursor: pointer; }
+.workout-cycle-option input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--tenant-accent); }
+.workout-cycle-option span { display: grid; gap: 3px; }
+.workout-cycle-option small, .workout-day-option small { color: var(--muted); font-size: var(--type-small); font-weight: 500; }
+.workout-cycle-option:has(:checked), .workout-day-option[aria-pressed=true] { border-color: var(--tenant-accent); background: color-mix(in srgb, var(--tenant-accent) 10%, var(--raised)); }
+.workout-editor-notice, .workout-assignment-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised); }
+.workout-assignment-summary svg { color: var(--tenant-accent); }
+.workout-assignment-summary p { margin-top: 2px; color: var(--muted); }
+.workout-day-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 74px), 1fr)); gap: 8px; }
+.workout-day-option { display: grid; align-content: center; gap: 2px; min-height: 58px; padding: 7px 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: center; }
+.workout-day-option:hover, .workout-cycle-option:hover { border-color: var(--tenant-accent); }
+.workout-day-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.workout-day-heading h3 { margin: 0; }
+.workout-rest-day { padding: 15px; border: 1px dashed var(--border); border-radius: 12px; color: var(--muted); }
+.workout-card-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; margin-block: 12px; color: var(--muted); font-size: var(--type-small); }
+.workout-grid .workout-tile { display: grid; align-content: space-between; gap: 12px; }
+
+@media (max-width: 420px) {
+  .workout-cycle-grid { grid-template-columns: 1fr; }
+}
 .record-pagination { gap: .65rem 1rem; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
 .record-pagination .page-range { margin-right: auto; font-variant-numeric: tabular-nums; }
 .record-pagination label, .pagination-arrows { display: flex; align-items: center; gap: .45rem; }

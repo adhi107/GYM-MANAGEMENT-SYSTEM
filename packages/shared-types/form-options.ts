@@ -17,6 +17,14 @@ export const workoutFocuses = ['Balance','Cardio','Core stability','Endurance','
   'Mobility','Power','Recovery','Strength','Upper body'];
 export const workoutLevels = ['Beginner','Intermediate','Advanced','All levels'];
 
+export const workoutCadences = {
+  daily:{label:'Daily',days:1,description:'Repeat the same session each day.'},
+  weekly:{label:'Weekly',days:7,description:'Build a 7-day mix of training and rest.'},
+  two_week:{label:'Two-week',days:14,description:'Alternate two weeks of sessions.'},
+  four_week:{label:'Four-week',days:28,description:'Build a 28-day training rotation.'},
+} as const;
+export type WorkoutCadence = keyof typeof workoutCadences;
+
 export const expenseCategories = [
   'Bank fees','Cleaning','Equipment','Insurance','Maintenance','Marketing','Member amenities','Payroll',
   'Professional fees','Rent','Repairs','Software','Supplies','Taxes','Utilities',

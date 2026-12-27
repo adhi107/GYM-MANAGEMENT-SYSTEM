@@ -12,7 +12,7 @@
   min-height: 100svh;
   color: var(--entry-ink);
   background: var(--entry-bg);
-  font-family: 'Inter Variable', sans-serif;
+  font-family: var(--font-body);
 }
 
 :root[data-theme='light'] .entry {
@@ -20,7 +20,7 @@
 }
 
 .entry :is(h1,h2,h3,.brand,.entry-plan-price) {
-  font-family: 'Public Sans Variable', 'Inter Variable', sans-serif;
+  font-family: var(--font-body);
 }
 
 .entry :focus-visible { outline-color: var(--entry-accent); }
@@ -188,7 +188,7 @@
   gap: 4px 8px;
   min-height: 30px;
 }
-.entry-login-options :is(.checkbox,button) { min-height: 34px; font-size: 12px; }
+.entry-login-options :is(.checkbox,button) { min-height: 40px; font-size: var(--type-quiet); }
 .entry-login-options .checkbox { color: var(--entry-muted); gap: 7px; }
 .entry-submit { justify-content: space-between; min-height: 48px; }
 .entry-workspace-label {
@@ -214,7 +214,7 @@
 .entry-demo > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .entry-demo button { justify-content: space-between; min-height: 50px; padding: 7px 9px; text-align: left; }
 .entry-demo button > span { display: grid; gap: 2px; min-width: 0; white-space: normal; }
-.entry-demo button small { color: var(--entry-muted); font-size: 10px; font-weight: 500; }
+.entry-demo button small { color: var(--entry-muted); font-size: .75rem; font-weight: 500; }
 .entry-demo button svg { flex: 0 0 auto; }
 
 .entry-catalogue {
@@ -357,7 +357,7 @@
   .entry-mobile-back svg { color: var(--entry-accent); }
   .entry-hero-copy { gap: 12px; }
   .entry-hero h1 { font-size: clamp(29px, 8.8vw, 56px); }
-  .entry-hero-copy > p:not(.entry-hero-kicker) { max-width: 25ch; font-size: 13px; }
+  .entry-hero-copy > p:not(.entry-hero-kicker) { max-width: 28ch; font-size: var(--type-small); }
   .entry-hero-kicker { font-size: 12px; }
   .entry-card, .entry-catalogue { padding: 19px; border-radius: 19px; }
   .entry-card-icon { margin-bottom: 12px; }

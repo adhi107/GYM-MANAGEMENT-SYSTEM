@@ -2,7 +2,8 @@ import {useState} from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {Exercise, WorkoutProgram, WorkoutTemplate} from '@formline/shared-types';
-import {workoutLevels} from '@formline/shared-types/form-options';
+import {workoutCadences,workoutLevels} from '@formline/shared-types/form-options';
+import type {WorkoutCadence} from '@formline/shared-types/form-options';
 import {ExerciseChoices} from './ExerciseChoices';
 import {api} from './client';
 
@@ -25,6 +26,13 @@ export default function WorkoutEditor({routine,colors,onClose,onSaved}: {
   })));
   const [error,setError] = useState('');
   const [saving,setSaving] = useState(false);
+  const [selectedDay,setSelectedDay] = useState(1);
+  const [moving,setMoving] = useState<number>();
+  const cycle = workoutCadences[cadence];
+  const day = Math.min(selectedDay,cycle.days);
+  const visible = exercises.map((item,index) => ({item,index})).filter(({item}) => (item.day ?? 1) === day);
+  const overflow = exercises.filter(item => (item.day ?? 1) > cycle.days).length;
+  const dayCounts = Array.from({length:cycle.days},(_,index) => exercises.filter(item => (item.day ?? 1) === index+1).length);
   function update(index:number,fields:Partial<DraftExercise>) {
     setExercises(items => items.map((item,i) => i === index ? {...item,...fields} : item));
   }
@@ -75,26 +83,44 @@ export default function WorkoutEditor({routine,colors,onClose,onSaved}: {
         <View style={styles.row}>{[...new Set([...workoutLevels,level])].map(value => chip(value,() => setLevel(value),value === level))}</View>
         {field('Trainer instructions',notes,setNotes)}
         {program && field('End date (YYYY-MM-DD)',ends,setEnds)}
-        <View style={styles.row}>
-          {chip('Daily',() => {setCadence('daily');setExercises(items => items.map(item => ({...item,day:1})));},cadence === 'daily')}
-          {chip('Weekly',() => setCadence('weekly'),cadence === 'weekly')}
-        </View>
-        {exercises.map((item,index) => <View key={index} style={[styles.exercise,{borderColor:colors.border,backgroundColor:colors.panel}]}>
-          {field('Exercise '+(index+1)+' name',item.title,value => update(index,{title:value}))}
+        {label('Schedule')}
+        <View style={styles.row}>{(Object.keys(workoutCadences) as WorkoutCadence[]).map(option =>
+          chip(workoutCadences[option].label,() => {setCadence(option);setMoving(undefined);},cadence === option))}</View>
+        {label(cycle.description)}
+        {overflow > 0 && <>{label(`${overflow} ${overflow === 1 ? 'exercise falls' : 'exercises fall'} outside this schedule.`)}
+          {chip(`Move to day ${day}`,() => setExercises(items => items.map(item => (item.day ?? 1) > cycle.days ? {...item,day} : item)),false,visible.length+overflow > 20)}</>}
+        {cycle.days > 1 && <ScrollView horizontal contentContainerStyle={styles.dayStrip} showsHorizontalScrollIndicator>
+          {dayCounts.map((count,index) => {
+            const number = index+1;
+            return chip(`Day ${number}${count ? '' : ' · Rest'}`,() => {setSelectedDay(number);setMoving(undefined);},day === number);
+          })}
+        </ScrollView>}
+        {label(cycle.days > 1 ? `Day ${day} exercises` : 'Daily exercises')}
+        {!visible.length && label('Rest day. Add an exercise to schedule training.')}
+        {visible.map(({item,index},position) => <View key={index} style={[styles.exercise,{borderColor:colors.border,backgroundColor:colors.panel}]}>
+          {field('Exercise '+(position+1)+' name',item.title,value => update(index,{title:value}))}
           <ExerciseChoices value={item.title} colors={colors} onSelect={value => update(index,{title:value})}/>
-          {cadence === 'weekly' && <View style={styles.row}>{Array.from({length:7},(_,day) => chip('Day '+(day+1),
-            () => update(index,{day:day+1}),(item.day ?? 1) === day+1))}</View>}
           <View style={styles.row}>
             {(['sets','reps','minutes','load_kg'] as const).map((key,i) => field(['Sets','Reps','Minutes','Load (kg)'][i],
               item[key],value => update(index,{[key]:value}),true))}
           </View>
           {field('Exercise notes',item.notes,value => update(index,{notes:value}))}
-          {exercises.length > 1 && chip('Remove exercise',() => setExercises(items => items.filter((_,i) => i !== index)))}
+          <View style={styles.row}>
+            {cycle.days > 1 && chip(moving === index ? 'Cancel move' : 'Move exercise',() => setMoving(moving === index ? undefined : index))}
+            {exercises.length > 1 && chip('Remove exercise',() => {setMoving(undefined);setExercises(items => items.filter((_,i) => i !== index));})}
+          </View>
+          {moving === index && <ScrollView horizontal contentContainerStyle={styles.dayStrip}>
+            {dayCounts.map((count,i) => chip(`Move to day ${i+1}`,() => {
+              update(index,{day:i+1});
+              setSelectedDay(i+1);
+              setMoving(undefined);
+            },false,i+1 === day || count >= 20))}
+          </ScrollView>}
         </View>)}
         {error !== '' && <Text accessibilityRole="alert" style={{color:colors.text}}>{error}</Text>}
         <View style={styles.row}>
-          {chip('Add exercise',() => setExercises(items => [...items,blankExercise]),false,exercises.length >= 20)}
-          {chip(saving ? 'Saving…' : 'Save workout',() => void save(),true,saving || !title.trim() || exercises.some(item => !item.title.trim()))}
+          {chip('Add exercise',() => setExercises(items => [...items,{...blankExercise,day}]),false,exercises.length >= 112 || visible.length >= 20)}
+          {chip(saving ? 'Saving…' : 'Save workout',() => void save(),true,saving || !!overflow || !exercises.length || !title.trim() || exercises.some(item => !item.title.trim()))}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -105,8 +131,9 @@ const styles = StyleSheet.create({
   screen:{flex:1},
   toolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,padding:14,borderBottomWidth:1},
   heading:{fontSize:20,fontWeight:'700',flexShrink:1},
-  body:{padding:14,gap:12},
+  body:{padding:18,gap:16},
   row:{flexDirection:'row',flexWrap:'wrap',gap:8},
+  dayStrip:{gap:8,paddingBottom:8},
   field:{gap:5,flexGrow:1},
   input:{paddingHorizontal:10,paddingVertical:8,minHeight:44,borderWidth:1,borderRadius:8},
   chip:{paddingHorizontal:12,minHeight:44,borderWidth:1,borderRadius:10,justifyContent:'center',alignItems:'center'},

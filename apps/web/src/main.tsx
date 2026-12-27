@@ -5,7 +5,6 @@ import {MotionConfig} from 'framer-motion';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/public-sans/wght.css';
-import '@fontsource/barlow-condensed/latin-700.css';
 import '@formline/design-tokens';
 import './styles.css';
 import './mobile.css';
@@ -14,6 +13,7 @@ import './catalogue.css';
 import './workspace.css';
 import './planning.css';
 import './platform.css';
+import './health-tools.css';
 import App from './app';
 
 const queryClient = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:3000}}});

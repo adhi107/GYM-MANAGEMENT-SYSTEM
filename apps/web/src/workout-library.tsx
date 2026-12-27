@@ -1,6 +1,7 @@
 import {useId,useState} from 'react';
-import {exerciseNames,workoutFocuses,workoutLevels} from '@formline/shared-types/form-options';
-import {ArrowRight, Check, ChevronRight, Copy, Dumbbell, Pencil, Plus, Trash2, UsersRound} from 'lucide-react';
+import {exerciseNames,workoutCadences,workoutFocuses,workoutLevels} from '@formline/shared-types/form-options';
+import type {WorkoutCadence} from '@formline/shared-types/form-options';
+import {ArrowRight, CalendarDays, Check, ChevronRight, Copy, Dumbbell, Pencil, Plus, Trash2, UsersRound} from 'lucide-react';
 import {checkoutRequestId} from '@formline/api-client';
 import type {Exercise, Identity, Workout, WorkoutProgram, WorkoutSchedule, WorkoutTemplate} from '@formline/shared-types';
 import {BranchFilter, changeFilters, daysBefore, localDate, MemberSelector, route, useAction} from './page-tools';
@@ -11,7 +12,9 @@ import {PaginatedList} from './pagination';
 import {MemberMultiPicker} from './member-multi-picker';
 import type {Candidate} from './member-multi-picker';
 
-const blankExercise:Exercise = {title:'',sets:3,reps:10,minutes:0,load_kg:0,notes:''};
+const blankExercise:Exercise = {title:'',sets:3,reps:10,minutes:0,load_kg:0,notes:'',day:1};
+const cadenceOptions = Object.keys(workoutCadences) as WorkoutCadence[];
+const cycleFor = (routine:WorkoutTemplate) => workoutCadences[routine.cadence ?? 'daily'];
 type Editable = Pick<WorkoutTemplate,'title'|'focus'|'level'|'notes'|'exercises'|'cadence'>;
 
 export function Workouts({identity,params,open}: {identity:Identity;params:PageParams;open:Open}) {
@@ -21,7 +24,9 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
     params.get('tab') || (member ? 'member' : 'library');
   const today = localDate(identity.tenant?.timezone);
   const first = params.get('from') || today;
-  const schedule = useData<WorkoutSchedule>(tab === 'schedule' && (own || member) ? route('/workouts/schedule',{member_id:member,starts_on:first,days:7}) : null);
+  const requestedDays = Number(params.get('days'));
+  const days = [7,14,28].includes(requestedDays) ? requestedDays : 7;
+  const schedule = useData<WorkoutSchedule>(tab === 'schedule' && (own || member) ? route('/workouts/schedule',{member_id:member,starts_on:first,days}) : null);
   const selected = params.get('program');
   const data = useData<{sessions:Workout[];plans:Workout[]}>(tab !== 'library' && (own || member) ? route('/workouts',{member_id:member}) : null);
   const programs = useData<WorkoutProgram[]>(tab !== 'library' && (own || member) ? route('/workouts/programs',{member_id:member}) : null);
@@ -29,6 +34,7 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
   const [query,setQuery] = useState('');
   const [focus,setFocus] = useState('');
   const [level,setLevel] = useState('');
+  const [cadenceFilter,setCadenceFilter] = useState('');
   const [assignment,setAssignment] = useState<WorkoutTemplate>();
   const [edit,setEdit] = useState<{source?:WorkoutTemplate;copy?:boolean;program?:WorkoutProgram}>();
   const [editLegacy,setEditLegacy] = useState<Workout>();
@@ -39,6 +45,7 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
   const tracking = useAction();
   const change = (updates:Record<string,string|null>) => changeFilters('workouts',params,updates);
   const results = library.data?.filter(row => (!focus || row.focus === focus) && (!level || row.level === level) &&
+    (!cadenceFilter || (row.cadence ?? 'daily') === cadenceFilter) &&
     [row.title,row.notes,...row.exercises.map(item => item.title)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const program = programs.data?.find(row => row.id === selected);
   const template = library.data?.find(row => row.id === params.get('template'));
@@ -68,10 +75,12 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
     {data.error && <ErrorState error={data.error}/>}
     {programs.error && <ErrorState error={programs.error}/>}
     {library.error && <ErrorState error={library.error}/>}
-    {tab === 'schedule' && <Panel title="Daily workout schedule" action={<div className="row-actions">
-      <button className="button secondary small" onClick={() => change({from:daysBefore(first,7)})}>Previous 7 days</button>
+    {tab === 'schedule' && <Panel title="Daily workout schedule" className="workout-schedule-panel" action={<div className="row-actions workout-schedule-controls">
+      <label>View<select value={days} onChange={event => change({days:event.target.value})}>
+        <option value={7}>7 days</option><option value={14}>14 days</option><option value={28}>28 days</option></select></label>
+      <button className="button secondary small" onClick={() => change({from:daysBefore(first,days)})}>Previous {days} days</button>
       <button className="button secondary small" onClick={() => change({from:null})}>Today</button>
-      <button className="button secondary small" onClick={() => change({from:daysBefore(first,-7)})}>Next 7 days</button>
+      <button className="button secondary small" onClick={() => change({from:daysBefore(first,-days)})}>Next {days} days</button>
     </div>}>
       {!own && !member && <Empty title="Choose a member to see scheduled workouts"/>}
       {schedule.isLoading && <Loading/>}{schedule.error && <ErrorState error={schedule.error}/>}
@@ -110,12 +119,15 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
           {[...new Set(library.data?.map(row => row.focus))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
         <label>Level<select value={level} onChange={event => setLevel(event.target.value)}><option value="">All levels</option>
           {[...new Set(library.data?.map(row => row.level))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Schedule<select value={cadenceFilter} onChange={event => setCadenceFilter(event.target.value)}><option value="">All schedules</option>
+          {cadenceOptions.map(value => <option key={value} value={value}>{workoutCadences[value].label}</option>)}</select></label>
       </div>
-      {results?.length ? <PaginatedList key={JSON.stringify([query,level,focus])} items={results} label="Workout library" pageSize={9}>
+      {results?.length ? <PaginatedList key={JSON.stringify([query,level,focus,cadenceFilter])} items={results} label="Workout library" pageSize={9}>
         {items => <div className="tile-grid workout-grid">{items.map(row => <article className="tile workout-tile" key={row.id}>
         <a className="workout-card-link" href={'#'+route('workouts',{tab:'library',member,template:row.id})}>
           <span className="metric-icon mint"><Dumbbell size={19}/></span><ChevronRight className="card-arrow" size={17}/>
-          <h3>{row.title}</h3><p>{row.focus} · {row.level} · {row.cadence === 'weekly' ? 'Weekly rotation' : 'Daily routine'} · {row.exercises.length} exercises</p>
+          <div className="workout-card-meta"><Status>{cycleFor(row).label}</Status><span>{row.exercises.length} exercises</span></div>
+          <h3>{row.title}</h3><p>{row.focus} · {row.level}</p>
         </a>
         <div className="row-actions">
           <button className="button primary small" onClick={() => setAssignment(row)}><UsersRound size={15}/>Assign</button>
@@ -157,7 +169,7 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
           {template && canEdit(template) && <button className="button secondary" onClick={() => setEdit({source:template})}><Pencil size={16}/>Edit template</button>}
           {program && !own && <button className="button secondary" onClick={() => setEdit({source:program,program})}><Pencil size={16}/>Edit assigned workout</button>}
           {template ? <button className="button primary" onClick={() => setAssignment(template)}>Assign to members</button> :
-          program?.cadence === 'weekly' || program?.starts_on && program.starts_on > today ?
+          program && (cycleFor(program).days > 1 || (program.starts_on && program.starts_on > today)) ?
             <a className="button primary" href={'#'+route('workouts',{tab:'schedule',member,from:program.starts_on && program.starts_on > today ? program.starts_on : null})}>View daily schedule</a> :
             <button className="button primary" onClick={() => setComplete({program:program!,key:checkoutRequestId()})}>Log completion</button>}</div>
       </div>
@@ -217,7 +229,7 @@ function AssignedTraining({programs,plans,own,member,today,onComplete,onRemove,o
           {row.pending_update_on && <p>Update starts {dateText(row.pending_update_on)}</p>}
         </a>
         <div className="row-actions">
-          {row.cadence === 'weekly' || scheduledStart ?
+          {cycleFor(row).days > 1 || scheduledStart ?
             <a className="button primary small" href={'#'+route('workouts',{tab:'schedule',member,from:scheduledStart})}>View daily schedule</a> :
             <button className="button primary small" onClick={() => onComplete(row)}><Check size={15}/>Log completion</button>}
           {!own && <><button className="button secondary small" onClick={() => onEdit(row)}><Pencil size={14}/>Edit</button>
@@ -232,7 +244,7 @@ function WorkoutDetails({routine}: {routine:WorkoutTemplate}) {
   return <><div className="row-actions"><Status>{routine.level}</Status><Status>{routine.focus}</Status></div>
     {routine.notes && <p>{routine.notes}</p>}
     <ol className="exercise-list">{routine.exercises.map((item,index) => <li key={index}>
-      <div><strong>{item.title}</strong><p>{routine.cadence === 'weekly' && 'Day '+(item.day ?? 1)+' · '}{exerciseSummary(item)}</p>{item.notes && <p>{item.notes}</p>}</div>
+      <div><strong>{item.title}</strong><p>{cycleFor(routine).days > 1 && 'Day '+(item.day ?? 1)+' · '}{exerciseSummary(item)}</p>{item.notes && <p>{item.notes}</p>}</div>
     </li>)}</ol>
   </>;
 }
@@ -246,12 +258,22 @@ function TemplateEditor({source,copy,program,today,onClose}: {
   const action = useAction();
   const editing = source && !copy;
   const inputOptions = useId();
+  const [selectedDay,setSelectedDay] = useState(1);
+  const cycle = workoutCadences[form.cadence ?? 'daily'];
+  const day = Math.min(selectedDay,cycle.days);
+  const exercises = form.exercises.map((item,index) => ({item,index}));
+  const visible = exercises.filter(({item}) => (item.day ?? 1) === day);
+  const overflow = form.exercises.filter(item => (item.day ?? 1) > cycle.days).length;
+  const counts = Array.from({length:cycle.days},(_,i) => exercises.filter(({item}) => (item.day ?? 1) === i+1).length);
+  const incomplete = form.exercises.some(item => !item.title.trim() ||
+    [item.sets,item.reps,item.load_kg,item.minutes].some(value => !Number.isFinite(value)));
   function update(index:number, fields:Partial<Exercise>) {
     setForm(old => ({...old,exercises:old.exercises.map((row,i) => index === i ? {...row,...fields} : row)}));
   }
-  return <Dialog title={program ? 'Edit assigned workout' : editing ? 'Edit workout template' : 'Create workout template'} onClose={onClose}>
+  return <Dialog title={program ? 'Edit assigned workout' : editing ? 'Edit workout template' : 'Create workout template'} onClose={onClose} className="workout-editor-dialog">
     <form className="dialog-form" onSubmit={async event => {
       event.preventDefault();
+      if (overflow || incomplete || !form.exercises.length) return;
       const fields = new FormData(event.currentTarget);
       if (await action.run(() => program ? api.put('/workouts/programs/'+program.id,
         {...form,version:program.version,ends_on:fields.get('ends_on') || null}) :
@@ -270,21 +292,43 @@ function TemplateEditor({source,copy,program,today,onClose}: {
         <datalist id={inputOptions+'-focus'}>{workoutFocuses.map(value => <option key={value} value={value}/>)}</datalist>
         <label>Level<select value={form.level} onChange={e => setForm({...form,level:e.target.value})}>
           {[...new Set([...workoutLevels,form.level])].map(value => <option key={value}>{value}</option>)}</select></label>
-        <label className="form-wide">Schedule<select value={form.cadence} onChange={e => {
-          const cadence = e.target.value as Editable['cadence'];
-          setForm({...form,cadence,exercises:cadence === 'daily' ? form.exercises.map(row => ({...row,day:1})) : form.exercises});
-        }}><option value="daily">Repeat every day</option><option value="weekly">Repeat a 7-day rotation</option></select>
-          <small>Day 1 is the member’s start date. Days without exercises are rest days.</small></label>
         <label className="form-wide">Trainer instructions<textarea rows={2} maxLength={400} value={form.notes} onChange={e => setForm({...form,notes:e.target.value})}/></label>
       </div>
+      <fieldset className="workout-options">
+        <legend>Schedule</legend>
+        <div className="workout-cycle-grid">
+          {cadenceOptions.map(option => <label className="workout-cycle-option" key={option}>
+            <input type="radio" name={inputOptions+'-cadence'} checked={form.cadence === option}
+              onChange={() => setForm({...form,cadence:option})}/>
+            <span><strong>{workoutCadences[option].label}</strong><small>{workoutCadences[option].description}</small></span>
+          </label>)}
+        </div>
+        <p className="quiet">Day 1 follows the member’s start date. Empty days are rest days.</p>
+        {overflow > 0 && <div className="workout-editor-notice" role="status">
+          <span>{overflow} {overflow === 1 ? 'exercise falls' : 'exercises fall'} outside this schedule.</span>
+          <button type="button" className="button secondary small" disabled={counts[day-1]+overflow > 20}
+            onClick={() => setForm({...form,exercises:form.exercises.map(item => (item.day ?? 1) > cycle.days ? {...item,day} : item)})}>Move to day {day}</button>
+        </div>}
+      </fieldset>
+      {cycle.days > 1 && <div className="workout-day-picker" role="group" aria-label="Training days">
+        {counts.map((count,index) => <button type="button" className="workout-day-option" key={index+1}
+          aria-pressed={day === index+1} onClick={() => setSelectedDay(index+1)}>
+          <strong>Day {index+1}</strong><small>{count ? `${count} ${count === 1 ? 'exercise' : 'exercises'}` : 'Rest'}</small>
+        </button>)}
+      </div>}
       <datalist id={inputOptions+'-exercises'}>{exerciseNames.map(value => <option key={value} value={value}/>)}</datalist>
-      {form.exercises.map((item,index) => <fieldset className="exercise-editor" key={index}>
-        <legend>Exercise {index+1}</legend>
+      <div className="workout-day-heading"><h3>{cycle.days > 1 ? `Day ${day} exercises` : 'Daily exercises'}</h3>
+        <button type="button" className="button secondary small" disabled={form.exercises.length >= 112 || visible.length >= 20}
+          onClick={() => setForm({...form,exercises:[...form.exercises,{...blankExercise,day}]})}><Plus size={16}/>Add exercise</button>
+      </div>
+      {!visible.length && <p className="workout-rest-day">Rest day. Add an exercise to schedule training.</p>}
+      {visible.map(({item,index},position) => <fieldset className="exercise-editor" key={index}>
+        <legend>Exercise {position+1}</legend>
         <div className="form-grid">
           <label className="form-wide">Exercise name<input required maxLength={120} value={item.title} list={inputOptions+'-exercises'}
             onChange={e => update(index,{title:e.target.value})}/></label>
-          {form.cadence === 'weekly' && <label className="form-wide">Training day<select value={item.day ?? 1} onChange={e => update(index,{day:Number(e.target.value)})}>
-            {Array.from({length:7},(_,i) => <option key={i+1} value={i+1}>Day {i+1}</option>)}</select></label>}
+          {cycle.days > 1 && <label className="form-wide">Training day<select value={item.day ?? 1} onChange={e => update(index,{day:Number(e.target.value)})}>
+            {counts.map((count,i) => <option key={i+1} value={i+1} disabled={i+1 !== day && count >= 20}>Day {i+1}</option>)}</select></label>}
           {([['sets','Sets',1,100,1],['reps','Reps',1,500,1],['load_kg','Load (kg)',0,1000,.1],['minutes','Minutes',0,600,1]] as const)
             .map(([key,label,min,max,step]) => <label key={key}>{label}<input type="number" required min={min} max={max} step={step}
               value={Number.isNaN(item[key]) ? '' : item[key]} onChange={e => update(index,{[key]:e.target.valueAsNumber})}/></label>)}
@@ -294,9 +338,8 @@ function TemplateEditor({source,copy,program,today,onClose}: {
           setForm({...form,exercises:form.exercises.filter((_,i) => i !== index)})}><Trash2 size={14}/>Remove exercise</button>}
       </fieldset>)}
       {action.feedback}<div className="dialog-actions">
-        <button type="button" className="button secondary" disabled={form.exercises.length >= 20}
-          onClick={() => setForm({...form,exercises:[...form.exercises,blankExercise]})}><Plus size={16}/>Add exercise</button>
-        <button className="button primary" disabled={action.waiting}>{program ? 'Save workout changes' : 'Save template'}</button>
+        {incomplete && <span className="quiet">Complete the exercise details on each training day.</span>}
+        <button className="button primary" disabled={action.waiting || !!overflow || incomplete || !form.exercises.length}>{program ? 'Save workout changes' : 'Save template'}</button>
       </div>
     </form>
   </Dialog>;
@@ -306,20 +349,31 @@ function AssignDialog({template,member,today,close}: {template:WorkoutTemplate;m
   const [branch,setBranch] = useState('');
   const [selected,setSelected] = useState<Candidate[]>();
   const [starts,setStarts] = useState(today);
+  const [duration,setDuration] = useState('ongoing');
+  const [customEnd,setCustomEnd] = useState('');
+  const cycle = cycleFor(template);
+  const trainingDays = new Set(template.exercises.map(item => item.day ?? 1)).size;
+  const ends = duration === 'custom' ? customEnd : starts && duration !== 'ongoing' ? daysBefore(starts,1-Number(duration)) : '';
   const memberData = useData<Candidate>(member ? '/members/'+encodeURIComponent(member) : null);
   const selection = selected ?? (memberData.data ? [memberData.data] : []);
   const action = useAction();
   return <Dialog title={'Assign '+template.title} onClose={close}>
     <form className="dialog-form" onSubmit={async event => {
       event.preventDefault();
-      const form = new FormData(event.currentTarget);
       if (await action.run(() => api.post('/workouts/templates/'+template.id+'/assign',{member_ids:selection.map(row => row.id),
-        starts_on:starts,ends_on:form.get('ends_on') || null}),
+        starts_on:starts,ends_on:ends || null}),
         'Workout assigned to '+selection.length+(selection.length === 1 ? ' member' : ' members'))) close();
     }}>
+      <div className="workout-assignment-summary"><CalendarDays size={22}/><div><strong>{cycle.label}</strong>
+        <p>{trainingDays} training {trainingDays === 1 ? 'day' : 'days'} and {cycle.days-trainingDays} rest {cycle.days-trainingDays === 1 ? 'day' : 'days'} per rotation</p></div></div>
       <div className="form-grid">
         <label>Start date<input type="date" required min={today} value={starts} onChange={event => setStarts(event.target.value)}/></label>
-        <label>End date<input name="ends_on" type="date" min={starts}/></label>
+        <label>Duration<select value={duration} onChange={event => setDuration(event.target.value)}>
+          <option value="ongoing">Keep repeating</option><option value={cycle.days}>One rotation</option>
+          {cycle.days !== 28 && <option value="28">Four weeks</option>}<option value="custom">Choose end date</option>
+        </select></label>
+        {duration === 'custom' && <label>End date<input type="date" required min={starts} value={customEnd} onChange={event => setCustomEnd(event.target.value)}/></label>}
+        {duration !== 'custom' && ends && <p className="quiet">Ends {dateText(ends)}</p>}
         <BranchFilter value={branch} onChange={setBranch}/>
       </div>
       <MemberMultiPicker key={branch} endpoint="/workouts/assignable-members" branch={branch} max={50} selected={selection} onChange={setSelected}/>

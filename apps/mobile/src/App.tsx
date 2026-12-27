@@ -17,6 +17,7 @@ import RequestInbox from './RequestInbox';
 import MemberProfile from './MemberProfile';
 import {PaginatedList,Pagination} from './Pagination';
 import WorkoutEditor from './WorkoutEditor';
+import {workoutCadences} from '@formline/shared-types/form-options';
 import {EquipmentGuides,HealthTools} from './HealthTools';
 import {ExerciseChoices} from './ExerciseChoices';
 
@@ -160,6 +161,7 @@ function Mobile() {
   const [bioLocked,setBioLocked] = useState(false);
   const [permission,askCamera] = useCameraPermissions();
   const scanned = useRef(false);
+  const contentScroll = useRef<ScrollView>(null);
   const loadRevision = useRef(0);
   const own = !!session?.user.member_id;
   const allowed = (feature:string) => !!session?.features.includes(feature) && !!session.permissions.includes(feature);
@@ -314,7 +316,7 @@ function Mobile() {
 
   const card = (heading:string,detail:string,onPress?:()=>void) => {
     const content = <><View style={styles.cardHeading}><Text style={[styles.cardTitle,titleStyle,{color:colors.text}]}>{heading}</Text>
-      {onPress && <MaterialIcons name="chevron-right" size={19} color={colors.muted}/>}</View><Text style={{color:colors.muted}}>{detail}</Text></>;
+      {onPress && <MaterialIcons name="chevron-right" size={19} color={colors.muted}/>}</View><Text style={[styles.cardDetail,{color:colors.muted}]}>{detail}</Text></>;
     const style = [styles.card,{borderColor:colors.border,backgroundColor:colors.panel}];
     return onPress ? <Pressable accessibilityRole="button" style={style} onPress={onPress}>{content}</Pressable> : <View style={style}>{content}</View>;
   };
@@ -381,7 +383,7 @@ function Mobile() {
         </Pressable>}
       </View>
     </View>
-    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
+    <ScrollView ref={contentScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.content}
       refreshControl={session ? <RefreshControl refreshing={busy} onRefresh={() => run(load)} tintColor={colors.accent}/> : undefined}>
       {initializing && <ActivityIndicator color={colors.accent}/>}
@@ -454,7 +456,7 @@ function Mobile() {
       </>}
       {session && !session.user.must_change_password && <>
         <Text style={[styles.title,titleStyle,{color:colors.text}]}>{tab === 'Home' ? 'Hello, '+session.user.name.split(' ')[0] : tab === 'QR' ? 'Gym check-in' : tab}</Text>
-        {tab === 'Nutrition & BMI' && <HealthTools colors={colors}/>}
+        {tab === 'Nutrition & BMI' && <HealthTools colors={colors} onNavigate={() => contentScroll.current?.scrollTo({y:0,animated:false})}/>}
         {tab === 'Equipment' && (allowed('equipment') || own && session.features.includes('equipment')) && <EquipmentGuides colors={colors} member={!!own}/>}
         {tab === 'Home' && session.user.role === 'owner' && allowed('members') && allowed('memberships') &&
           session.features.includes('public') && <RequestInbox colors={colors} titleFont={titleFont} openMember={setMemberProfile}/>}
@@ -543,10 +545,10 @@ function Mobile() {
             <Text style={[styles.cardTitle,titleStyle,{color:colors.text}]}>{(selectedProgram ?? selectedTemplate)!.title}</Text>
             <Text style={{color:colors.muted}}>{(selectedProgram ?? selectedTemplate)!.notes}</Text>
             {(selectedProgram ?? selectedTemplate)!.exercises.map((item,index) => <Text key={index} style={{color:colors.text}}>
-              {(selectedProgram ?? selectedTemplate)?.cadence === 'weekly' ? 'Day '+(item.day ?? 1)+' · ' : ''}
+              {workoutCadences[(selectedProgram ?? selectedTemplate)?.cadence ?? 'daily'].days > 1 ? 'Day '+(item.day ?? 1)+' · ' : ''}
               {item.title} · {item.minutes ? item.minutes+' min' : item.sets+' sets × '+item.reps+' reps'}{item.notes ? ' · '+item.notes : ''}
             </Text>)}
-            {selectedProgram && selectedProgram.cadence !== 'weekly' && <><Field label="Duration (minutes)" value={workoutMinutes} onChange={setWorkoutMinutes} colors={colors} numeric/>
+            {selectedProgram && workoutCadences[selectedProgram.cadence ?? 'daily'].days === 1 && <><Field label="Duration (minutes)" value={workoutMinutes} onChange={setWorkoutMinutes} colors={colors} numeric/>
               <Button colors={colors} title="Log completed workout" disabled={busy || !Number.isInteger(Number(workoutMinutes)) || Number(workoutMinutes)<1 || Number(workoutMinutes)>600}
                 onPress={() => run(async () => {
                   await api.post('/workouts/programs/complete',{assignment_id:selectedProgram.id,idempotency_key:completionKey,minutes:Number(workoutMinutes)});
@@ -774,19 +776,20 @@ const styles = StyleSheet.create({
   tenantLabel:{flexShrink:1,textAlign:'right',fontSize:12,fontWeight:'600'},
   topSignIn:{minHeight:44,justifyContent:'center',paddingHorizontal:14,borderRadius:20},
   topSignInText:{color:'#18200d',fontWeight:'700'},
-  content:{padding:15,gap:13},
-  title:{fontSize:30,fontWeight:'700',letterSpacing:-.8},
-  sectionTitle:{fontSize:21,fontWeight:'700',letterSpacing:-.3},
+  content:{padding:17,gap:16},
+  title:{fontSize:30,lineHeight:38,fontWeight:'700',letterSpacing:-.45},
+  sectionTitle:{fontSize:21,lineHeight:28,fontWeight:'700',letterSpacing:-.2},
   loginHero:{height:215,borderRadius:20,overflow:'hidden',justifyContent:'flex-end'},
   heroImage:{borderRadius:20},
   heroShade:{flex:1,justifyContent:'flex-end',padding:17,backgroundColor:'#08080880'},
   heroTitle:{color:'#f4f5f1',fontSize:36,fontWeight:'700',lineHeight:39,letterSpacing:-.9,maxWidth:240},
   heroLabelText:{color:'#edf0e9',fontSize:12,fontWeight:'600',marginTop:8},
-  signInCard:{padding:16,gap:11,borderWidth:1,borderRadius:22},
-  card:{padding:16,borderWidth:1,borderRadius:15,gap:5},
-  cardTitle:{fontSize:17,fontWeight:'700'},
-  field:{gap:5},
-  fieldLabel:{fontSize:12,fontWeight:'600'},
+  signInCard:{padding:17,gap:14,borderWidth:1,borderRadius:22},
+  card:{padding:17,borderWidth:1,borderRadius:15,gap:7},
+  cardTitle:{fontSize:17,lineHeight:24,fontWeight:'700',flexShrink:1},
+  cardDetail:{fontSize:14,lineHeight:21},
+  field:{gap:7},
+  fieldLabel:{fontSize:14,lineHeight:20,fontWeight:'600'},
   workspaceAction:{alignSelf:'flex-start',minHeight:39,justifyContent:'center'},
   inputFrame:{flexDirection:'row',alignItems:'center',borderWidth:1,borderRadius:11},
   input:{flex:1,paddingHorizontal:12,paddingVertical:11,minHeight:47,fontSize:16},

@@ -49,11 +49,11 @@
 
 .entry-gym-page .entry-hero-copy > h1 {
   max-width: 14ch;
-  font-family: 'Barlow Condensed','Manrope Variable',sans-serif;
-  font-size: clamp(49px,7.5vw,108px);
-  font-weight: 700;
-  line-height: .89;
-  letter-spacing: -.018em;
+  font-family: var(--font-display);
+  font-size: clamp(42px,5.9vw,84px);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -.035em;
 }
 
 .entry-gym-page .entry-hero-kicker { color: #e6eadf; }
@@ -93,11 +93,11 @@
   background: linear-gradient(160deg,var(--entry-surface),var(--entry-bg));
 }
 .entry-gym-page :is(.entry-catalogue,.entry-locations,.public-member-tools,.entry-gym-details) h2 {
-  font-family: 'Barlow Condensed','Manrope Variable',sans-serif;
-  font-size: clamp(36px,4.6vw,60px);
-  font-weight: 700;
-  line-height: .95;
-  letter-spacing: -.018em;
+  font-family: var(--font-display);
+  font-size: clamp(30px,4vw,52px);
+  font-weight: 740;
+  line-height: 1.13;
+  letter-spacing: -.025em;
 }
 .entry-gym-page .entry-catalogue-intro { grid-column: 1/-1; }
 .entry-gym-page .entry-catalogue-intro p { max-width: 55ch; }
@@ -286,8 +286,8 @@
   }
   .entry-hero-media-business { background-position: 67% center; }
   .entry-gym-page .entry-hero-copy { gap: 12px; }
-  .entry-gym-page .entry-hero-copy > h1 { font-size: clamp(38px,11.6vw,69px); max-width: 13ch; }
-  .entry-gym-page .entry-hero-copy > p:not(.entry-hero-kicker) { font-size: 13px; max-width: 28ch; }
+  .entry-gym-page .entry-hero-copy > h1 { font-size: clamp(33px,9.3vw,61px); max-width: 13ch; }
+  .entry-gym-page .entry-hero-copy > p:not(.entry-hero-kicker) { font-size: var(--type-small); max-width: 29ch; }
   .entry-hero-facts { margin: 0; }
   .entry-hero-facts dt { font-size: 10px; }
   .entry-hero-facts dd { font-size: 16px; }

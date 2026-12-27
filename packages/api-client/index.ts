@@ -87,8 +87,8 @@ export function makeApi(
     post: <T>(path: string, data?: unknown) => request<T>(path, {method: 'POST', body: data === undefined ? undefined : JSON.stringify(data)}),
     patch: <T>(path: string, data: unknown) => request<T>(path, {method: 'PATCH', body: JSON.stringify(data)}),
     put: <T>(path: string, data: unknown) => request<T>(path, {method: 'PUT', body: JSON.stringify(data)}),
-    upload: <T>(path: string, file: Blob) => request<T>(path, {
-      method: 'PUT', body: file, headers: {'Content-Type': file.type || 'application/octet-stream'},
+    upload: <T>(path: string, file: Blob, method: 'PUT' | 'POST' = 'PUT') => request<T>(path, {
+      method, body: file, headers: {'Content-Type': file.type || 'application/octet-stream'},
     }),
     delete: (path: string) => request<void>(path, {method: 'DELETE'}),
     blob: (path: string) => request<Blob>(path, {}, 'blob'),

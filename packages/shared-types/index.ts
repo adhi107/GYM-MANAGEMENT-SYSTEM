@@ -181,7 +181,7 @@ export interface WorkoutTemplate {
   focus: string;
   level: string;
   notes: string;
-  cadence?: 'daily'|'weekly';
+  cadence?: import('./form-options').WorkoutCadence;
   exercises: Exercise[];
   built_in?: boolean;
   created_by?: string;
@@ -213,6 +213,7 @@ export type NutritionMeal = {day:number;slot:MealSlot;title:string;foods:MealFoo
   calories?:number|null;protein_g?:number|null;carbs_g?:number|null;fat_g?:number|null};
 export type NutritionTemplate = {id:string;title:string;cadence:NutritionCadence;focus:string;notes:string;meals:NutritionMeal[];
   version:number;created_by?:string;built_in?:boolean;archived:boolean};
+export type NutritionDraft = Pick<NutritionTemplate,'title'|'focus'|'notes'|'cadence'|'meals'>;
 export type NutritionAssignment = {id:string;template_id:string;title:string;cadence:NutritionCadence;starts_on:string;
   ends_on:string|null;note:string;version:number;template_version:number;next_update_on:string|null;
   status:'scheduled'|'active'|'ended'|'cancelled'};

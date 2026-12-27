@@ -446,6 +446,41 @@ test('members can compare food portions and calculate adult BMI',async ({page}) 
   await expect(page.getByText('Within the healthy BMI range at this height.',{exact:true})).toBeVisible();
 });
 
+test('owners review imported meals and build a two-week workout',async ({page}) => {
+  await demo(page,'Gym owner');
+  await page.getByRole('link',{name:'Nutrition',exact:true}).click();
+  await page.getByRole('button',{name:'Import plan',exact:true}).click();
+  const importer = page.getByRole('dialog',{name:'Import a meal plan'});
+  await importer.locator('input[type=file]').setInputFiles({
+    name:'Imported breakfast.csv',mimeType:'text/csv',
+    buffer:Buffer.from('Day,Meal,Food,Grams,FDC ID\n1,Breakfast,Bananas raw,100,173944'),
+  });
+  await importer.getByRole('button',{name:'Preview plan',exact:true}).click();
+  await expect(importer.getByRole('table')).toContainText('89 kcal');
+  await importer.getByRole('button',{name:'Review and edit plan'}).click();
+  const editor = page.getByRole('dialog');
+  await expect(editor.getByLabel('Plan name')).toHaveValue('Imported breakfast');
+  await expect(editor.getByText('Bananas, raw',{exact:true})).toBeVisible();
+  await editor.getByRole('button',{name:'Close dialog',exact:true}).click();
+
+  await page.getByRole('link',{name:'Workouts',exact:true}).click();
+  await page.getByRole('button',{name:'Create template',exact:true}).click();
+  const workout = page.getByRole('dialog',{name:'Create workout template'});
+  const name = `Two-week browser routine ${Date.now()}`;
+  await workout.getByLabel('Template name').fill(name);
+  await workout.getByRole('radio',{name:/^Two-week/}).check();
+  await workout.getByLabel('Exercise name').fill('Walking');
+  await workout.getByRole('button',{name:'Day 14 Rest',exact:true}).click();
+  await workout.getByRole('button',{name:'Add exercise',exact:true}).click();
+  await workout.getByLabel('Exercise name').fill('Glute bridge');
+  await workout.getByRole('button',{name:'Save template',exact:true}).click();
+  await expect(workout).toBeHidden();
+  await page.getByLabel('Search templates').fill(name);
+  await page.getByRole('article').filter({hasText:name}).getByRole('button',{name:'Assign',exact:true}).click();
+  await page.getByLabel('Duration').selectOption('14');
+  await expect(page.getByRole('dialog')).toContainText('2 training days and 12 rest days per rotation');
+});
+
 test('owners select equipment cards and keep their choices while reading a guide',async ({page}) => {
   await demo(page,'Fitness Zone owner');
   await page.getByRole('link',{name:'Gym services',exact:true}).click();

@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date, timedelta
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
@@ -13,11 +14,13 @@ from .operations import assignment_candidates
 from .store import Conflict
 
 router = APIRouter(prefix="/workouts", tags=["Workout library"])
+WorkoutCadence = Literal["daily", "weekly", "two_week", "four_week"]
+CYCLE_DAYS = {"daily": 1, "weekly": 7, "two_week": 14, "four_week": 28}
 
 
 class Exercise(WorkoutInput):
     member_id: None = Field(default=None, exclude=True)
-    day: int = Field(default=1, ge=1, le=7)
+    day: int = Field(default=1, ge=1, le=max(CYCLE_DAYS.values()))
 
 
 class Template(Input):
@@ -25,13 +28,16 @@ class Template(Input):
     focus: Label
     level: Label
     notes: str = Field(default="", max_length=400)
-    cadence: Literal["daily", "weekly"] = "daily"
-    exercises: list[Exercise] = Field(min_length=1, max_length=20)
+    cadence: WorkoutCadence = "daily"
+    exercises: list[Exercise] = Field(min_length=1, max_length=112)
 
     @model_validator(mode="after")
     def validate_days(self):
-        if self.cadence == "daily" and any(exercise.day != 1 for exercise in self.exercises):
-            raise ValueError("Daily templates use day one. Select a weekly template to schedule different days.")
+        days = Counter(exercise.day for exercise in self.exercises)
+        if max(days) > CYCLE_DAYS[self.cadence]:
+            raise ValueError("Choose training days within the selected rotation.")
+        if max(days.values()) > 20:
+            raise ValueError("Schedule up to 20 exercises per training day.")
         return self
 
 
@@ -70,7 +76,17 @@ def exercise(title, sets, reps, minutes=0, notes=""):
     return Exercise(title=title, sets=sets, reps=reps, minutes=minutes, notes=notes).model_dump()
 
 
+def training_days(sessions):
+    return [{**movement, "day": day} for day, movements in sessions.items() for movement in movements]
+
+
 STARTERS = {
+    "starter-daily-movement": {
+        "title": "Daily movement break", "focus": "Mobility", "level": "Beginner", "cadence": "daily",
+        "notes": "Keep the walk easy and move through a comfortable range.",
+        "exercises": [exercise("Walking", 1, 1, 10), exercise("Cat-cow", 1, 8),
+                      exercise("Wall shoulder slide", 1, 8)],
+    },
     "starter-full-body": {
         "title": "Full Body Foundations", "focus": "Strength", "level": "Beginner",
         "notes": "Start with a light warm-up. Rest 60–90 seconds between strength sets.",
@@ -119,6 +135,40 @@ STARTERS = {
             {**exercise("Stationary bike", 1, 1, 15), "day": 3}, {**exercise("Thoracic rotation", 2, 8), "day": 3},
             {**exercise("Dumbbell row", 3, 10), "day": 5}, {**exercise("Reverse lunge", 3, 8), "day": 5},
         ],
+    },
+    "starter-three-session-week": {
+        "title": "Three-session strength week", "focus": "Strength", "level": "Beginner", "cadence": "weekly",
+        "notes": "Alternate the upper-body, lower-body, and full-body sessions with rest days.",
+        "exercises": training_days({
+            1: [exercise("Dumbbell bench press", 2, 10), exercise("Seated cable row", 2, 10)],
+            3: [exercise("Leg press", 2, 10), exercise("Glute bridge", 2, 12)],
+            5: [exercise("Goblet squat", 2, 8), exercise("Lat pulldown", 2, 10), exercise("Plank", 2, 1, notes="Hold each set for 20 seconds")],
+        }),
+    },
+    "starter-two-week-balance": {
+        "title": "Two-week strength and mobility", "focus": "Strength and mobility", "level": "Beginner", "cadence": "two_week",
+        "notes": "Use a manageable load and focus on control. Open days are rest days.",
+        "exercises": training_days({
+            1: [exercise("Goblet squat", 2, 10), exercise("Incline push-up", 2, 8)],
+            3: [exercise("Stationary bike", 1, 1, 12), exercise("Thoracic rotation", 2, 6)],
+            5: [exercise("Dumbbell row", 2, 10), exercise("Glute bridge", 2, 12)],
+            8: [exercise("Bodyweight squat", 2, 12), exercise("Chest press machine", 2, 10)],
+            10: [exercise("Treadmill walking", 1, 1, 15), exercise("Ankle rocks", 2, 8)],
+            12: [exercise("Lat pulldown", 2, 10), exercise("Step-up", 2, 8)],
+        }),
+    },
+    "starter-four-week-conditioning": {
+        "title": "Four-week conditioning rotation", "focus": "Conditioning", "level": "Beginner", "cadence": "four_week",
+        "notes": "Use a pace you can maintain while talking. Repeat the comfortable duration from an earlier week when needed.",
+        "exercises": training_days({
+            week * 7 + day: movements
+            for week, minutes in enumerate((12, 14, 16, 12))
+            for day, movements in {
+                1: [exercise("Stationary bike", 1, 1, minutes), exercise("Cat-cow", 1, 8)],
+                3: [exercise("Chair squat", 2, 10), exercise("Seated cable row", 2, 10)],
+                5: [exercise("Treadmill walking", 1, 1, minutes), exercise("Thoracic rotation", 1, 8)],
+            }.items()
+        }),
     },
 }
 
@@ -272,7 +322,7 @@ def exercises_for(row, day, zone):
     if day < starts or row.get("ends_on") and day.isoformat() > row["ends_on"]:
         return []
     routine = routine_on(row, day)
-    number = (day - starts).days % 7 + 1 if routine.get("cadence") == "weekly" else 1
+    number = (day - starts).days % CYCLE_DAYS.get(routine.get("cadence"), 1) + 1
     return [exercise for exercise in routine["exercises"] if exercise.get("day", 1) == number]
 
 
