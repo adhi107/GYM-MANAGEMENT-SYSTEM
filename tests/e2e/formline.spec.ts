@@ -427,6 +427,9 @@ test('desktop, tablet, and phone layouts',async ({page}) => {
 test('members can compare food portions and calculate adult BMI',async ({page}) => {
   await demo(page,'Member');
   await page.getByRole('link',{name:'Nutrition & BMI',exact:true}).click();
+  await page.getByLabel('Food name').fill('icecream');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
+  await expect(page.getByRole('button',{name:/^Ice cream/i}).first()).toBeVisible();
   await page.getByLabel('Food name').fill('apples raw with skin');
   await page.getByRole('button',{name:'Search',exact:true}).click();
   await page.getByRole('button',{name:/^Apples, raw, with skin.*Food Distribution Program.*SR Legacy/i}).click();
@@ -441,6 +444,26 @@ test('members can compare food portions and calculate adult BMI',async ({page}) 
   await page.getByRole('checkbox',{name:'I am 20 or older'}).check();
   await expect(page.getByRole('heading',{name:/BMI 22.22/})).toBeVisible();
   await expect(page.getByText('Within the healthy BMI range at this height.',{exact:true})).toBeVisible();
+});
+
+test('owners select equipment cards and keep their choices while reading a guide',async ({page}) => {
+  await demo(page,'Fitness Zone owner');
+  await page.getByRole('link',{name:'Gym services',exact:true}).click();
+  await page.getByRole('link',{name:'Equipment',exact:true}).click();
+  await page.getByRole('button',{name:'Add from catalogue',exact:true}).click();
+  const catalogue = page.getByRole('dialog',{name:'Equipment catalogue'});
+  await catalogue.getByRole('checkbox',{name:'Elliptical trainer',exact:true}).check();
+  await catalogue.getByRole('checkbox',{name:'Treadmill',exact:true}).check();
+  await catalogue.getByRole('button',{name:'View guide for Treadmill',exact:true}).click();
+  const guide = page.getByRole('dialog',{name:'Treadmill',exact:true});
+  await expect(guide.getByText('How to use it',{exact:true})).toBeVisible();
+  await guide.getByRole('button',{name:'Back to equipment'}).click();
+  await expect(catalogue.getByRole('checkbox',{name:'Treadmill',exact:true})).toBeChecked();
+  await expect(catalogue.getByRole('checkbox',{name:'Elliptical trainer',exact:true})).toBeChecked();
+  await catalogue.getByRole('button',{name:'Add selected equipment',exact:true}).click();
+  await expect(catalogue).toBeHidden();
+  await expect(page.getByRole('row').filter({hasText:'CAT-TREADMILL'})).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:'CAT-ELLIPTICAL'})).toBeVisible();
 });
 
 test('phone sign-in stays within the viewport and supports thumb navigation',async ({page}) => {

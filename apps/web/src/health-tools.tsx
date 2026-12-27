@@ -18,7 +18,7 @@ function FoodResults({selection,onSelect,initialQuery=''}: {selection?:number;on
           maxLength={100} placeholder="Cooked rice, chickpeas, yogurt"/></label>
         <button className="button primary">Search</button>
       </form>
-      {results.isLoading && <Loading/>}{results.error && <ErrorState error={results.error}/>}
+      {results.isLoading && <Loading/>}{results.error && <ErrorState error={results.error} retry={() => results.refetch()}/>}
       {results.data?.total === 0 && <Empty title="No matching foods in USDA FoodData Central"/>}
       <div className="health-food-results" aria-label="Matching foods">{results.data?.items.map(food =>
         <button className="tile health-food-choice" type="button" key={food.id} aria-pressed={food.id === selection}

@@ -16,6 +16,30 @@
 .meal-food-row label { max-width: 9rem; }
 .detail-stack dd { margin: .2rem 0 .8rem; }
 
+.equipment-catalogue-dialog { width: min(960px, calc(100vw - 24px)); }
+.equipment-catalogue-body { gap: 16px; }
+.equipment-catalogue-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.equipment-catalogue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr)); gap: 12px; }
+.equipment-option { min-width: 0; display: grid; grid-template-rows: 1fr auto; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; }
+.equipment-option:hover { border-color: color-mix(in srgb, var(--tenant-accent) 55%, var(--border)); }
+.equipment-option[data-selected=true] { border-color: var(--tenant-accent); background: color-mix(in srgb, var(--tenant-accent) 8%, var(--raised)); }
+.equipment-option:has(input:focus-visible) { outline: 2px solid var(--tenant-accent); outline-offset: 2px; }
+.equipment-option-choice { position: relative; align-content: start; padding: 14px 14px 12px; gap: 5px; cursor: pointer; }
+.equipment-option-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.equipment-option-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 7px; }
+.equipment-option-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: color-mix(in srgb, var(--tenant-accent) 18%, var(--surface)); color: var(--text); }
+.equipment-option-check { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--muted); border-radius: 6px; }
+.equipment-option[data-selected=true] .equipment-option-check { color: var(--accent-ink, #17200e); background: var(--tenant-accent); border-color: var(--tenant-accent); }
+.equipment-option-category,.equipment-option-uses,.equipment-catalogue-footer > span { color: var(--muted); }
+.equipment-option-category { font-size: .75rem; }
+.equipment-option-choice strong { color: var(--text); font-size: 1rem; }
+.equipment-option-uses { font-weight: 400; }
+.equipment-guide-link { justify-self: start; min-height: 40px; margin-inline: 14px; padding-inline: 0; }
+.equipment-guide-link svg { vertical-align: middle; }
+.equipment-back { justify-self: start; }
+.equipment-catalogue-footer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 12px 2px; background: var(--surface); border-top: 1px solid var(--border); }
+@media (max-width: 480px) { .equipment-catalogue-filters { grid-template-columns: 1fr; } }
+
 .planning-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

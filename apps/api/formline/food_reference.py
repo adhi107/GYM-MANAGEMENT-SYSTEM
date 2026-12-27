@@ -13,13 +13,17 @@ from .domain import deny, missing
 
 
 router = APIRouter(prefix="/nutrition/foods", tags=["Food reference"])
+SEARCH_WORDS = re.compile(r"[^\W_]+")
 
 
 @lru_cache(maxsize=1)
 def reference():
     with gzip.open(Path(__file__).with_name("food_reference.json.gz"), "rt", encoding="utf-8") as stream:
         data = json.load(stream)
-    labels = [(key, record[0].casefold()) for key, record in data["foods"].items()]
+    labels = []
+    for key, record in data["foods"].items():
+        name = record[0].casefold()
+        labels.append((key, name, "".join(SEARCH_WORDS.findall(name))))
     return data["foods"], data["nutrients"], labels
 
 
@@ -37,14 +41,16 @@ def food_search(actor: Current, q: str = Query("", max_length=100), offset: int 
     ready_account(actor)
     foods, _, labels = reference()
     query = q.strip().casefold()
-    words = re.findall(r"\w+", query)
+    words = SEARCH_WORDS.findall(query)
+    compact_query = "".join(words)
     if query:
-        matches = [(key, name) for key, name in labels if words and all(word in name for word in words)]
-        matches.sort(key=lambda match: (not match[1].startswith(query), query not in match[1], len(match[1]), match[1]))
+        matches = [(key, name, compact) for key, name, compact in labels
+                   if words and (compact_query in compact or all(word in name for word in words))]
+        matches.sort(key=lambda match: (not match[2].startswith(compact_query), query not in match[1], len(match[1]), match[1]))
     else:
         matches = sorted(labels, key=lambda match: match[1])
     return {"total": len(matches), "items": [
-        {"id": int(key), "name": foods[key][0], "dataset": foods[key][1]} for key, _ in matches[offset:offset+24]
+        {"id": int(key), "name": foods[key][0], "dataset": foods[key][1]} for key, _, _ in matches[offset:offset+24]
     ]}
 
 

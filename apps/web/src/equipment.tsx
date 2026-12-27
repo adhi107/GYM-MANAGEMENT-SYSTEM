@@ -1,9 +1,12 @@
 import {useState} from 'react';
+import {Activity,ArrowLeft,ArrowUpRight,Check,Dumbbell,Move,Weight} from 'lucide-react';
 import type {AssignedEquipment,CatalogueEquipment,EquipmentGuide} from '@formline/shared-types/equipment';
 import {api} from './state';
 import {Dialog,Empty,ErrorState,FormDialog,Loading,PageHeader,Panel,Status,useData} from './ui';
 import {MemberSelector,options,useAction} from './page-tools';
 import type {Branch} from './page-tools';
+
+const categoryIcons = {Cardio:Activity,'Strength machines':Dumbbell,'Free weights':Weight,'Functional equipment':Move};
 
 function Guide({guide}: {guide:EquipmentGuide}) {
   return <div className="detail-stack">
@@ -22,10 +25,11 @@ export function EquipmentCatalogue({branch,close}: {branch:string;close:()=>void
   const branches = useData<Branch[]>('/branches');
   const [query,setQuery] = useState('');
   const [selected,setSelected] = useState<CatalogueEquipment>();
+  const [guide,setGuide] = useState<CatalogueEquipment>();
   const [checked,setChecked] = useState<string[]>([]);
   const [targetBranch,setTargetBranch] = useState(branch);
   const action = useAction();
-  const branchId = targetBranch || branches.data?.[0]?.id || '';
+  const branchId = branches.data?.find(row => row.id === targetBranch)?.id ?? branches.data?.[0]?.id ?? '';
   if (selected && branches.data) return <FormDialog title={'Register '+selected.name} submit="Add to gym"
     onClose={() => setSelected(undefined)} fields={[
       {name:'asset_code',label:'Asset code',hint:'Use the gym’s unique code for this piece of equipment.'},
@@ -33,34 +37,55 @@ export function EquipmentCatalogue({branch,close}: {branch:string;close:()=>void
     ]} preview={() => <Guide guide={selected}/>}
     onSave={values => api.post('/equipment/from-catalogue',{...values,catalogue_id:selected.id})}
     onSaved={close}/>;
+  if (guide) return <Dialog title={guide.name} onClose={() => setGuide(undefined)}><div className="dialog-form">
+    <button type="button" className="button secondary small equipment-back" autoFocus onClick={() => setGuide(undefined)}>
+      <ArrowLeft size={15}/>Back to equipment
+    </button>
+    <Guide guide={guide}/>
+    <div className="dialog-actions"><button type="button" className="button secondary" disabled={!branchId}
+      onClick={() => setSelected(guide)}>Register with a custom asset code</button></div>
+  </div></Dialog>;
   const items = catalogue.data?.filter(guide => (guide.name+' '+guide.category).toLowerCase().includes(query.trim().toLowerCase()));
-  return <Dialog title="Equipment catalogue" onClose={close}><div className="dialog-form">
-    <div className="filter-bar">
+  return <Dialog title="Equipment catalogue" className="equipment-catalogue-dialog" onClose={close}><div className="dialog-form equipment-catalogue-body">
+    <div className="equipment-catalogue-filters">
       <label>Search equipment<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or category"/></label>
       <label>Branch<select value={branchId} onChange={event => setTargetBranch(event.target.value)}>
         {branches.data?.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>
     </div>
-    {action.feedback}
-    <div className="row-actions"><button type="button" className="button primary" disabled={!checked.length || !branchId || action.waiting}
-      onClick={async () => {
-        if (await action.run(() => api.post('/equipment/catalogue/register',{catalogue_ids:checked,branch_id:branchId}),'Equipment registered')) close();
-      }}>Add selected equipment ({checked.length})</button></div>
     {(catalogue.isLoading || branches.isLoading) && <Loading/>}
-    {(catalogue.error || branches.error) && <ErrorState error={catalogue.error || branches.error}/>}
-    {items?.map(guide => <div key={guide.id} className="tile">
-      <label className="checkbox"><input type="checkbox" checked={checked.includes(guide.id)} onChange={event => {
-        const chosen = event.target.checked;
-        setChecked(ids => chosen ? [...ids,guide.id] : ids.filter(id => id !== guide.id));
-      }}/>{guide.name}</label>
-      <details>
-        <summary>{guide.category} · How to use</summary>
-        <Guide guide={guide}/>
-        <button type="button" className="button secondary small" disabled={!branches.data?.length}
-          onClick={() => setSelected(guide)}>Register with a custom asset code</button>
-      </details>
-    </div>)}
+    {(catalogue.error || branches.error) && <ErrorState error={catalogue.error || branches.error}
+      retry={() => Promise.all([catalogue.refetch(),branches.refetch()])}/>}
+    {!!items?.length && <div className="equipment-catalogue-grid" role="group" aria-label="Equipment choices">
+      {items.map(item => {
+        const isChecked = checked.includes(item.id);
+        const Icon = categoryIcons[item.category as keyof typeof categoryIcons] ?? Dumbbell;
+        return <article className="equipment-option" data-selected={isChecked} key={item.id}>
+          <label className="equipment-option-choice">
+            <input type="checkbox" aria-label={item.name} checked={isChecked} disabled={action.waiting} onChange={event => {
+              const chosen = event.target.checked;
+              setChecked(ids => chosen ? [...ids,item.id] : ids.filter(id => id !== item.id));
+            }}/>
+            <span className="equipment-option-top" aria-hidden="true"><span className="equipment-option-icon"><Icon size={24}/></span>
+              <span className="equipment-option-check">{isChecked && <Check size={15} strokeWidth={2.6}/>}</span></span>
+            <span className="equipment-option-category">{item.category}</span>
+            <strong>{item.name}</strong>
+            <span className="equipment-option-uses">{item.uses}</span>
+          </label>
+          <button className="text-link equipment-guide-link" type="button" onClick={() => setGuide(item)}
+            aria-label={'View guide for '+item.name}>View guide <ArrowUpRight size={14}/></button>
+        </article>;
+      })}
+    </div>}
     {items?.length === 0 && <Empty title="No matching equipment"/>}
+    {action.feedback}
+    <div className="equipment-catalogue-footer">
+      <span aria-live="polite">{checked.length} selected</span>
+      <button type="button" className="button primary" disabled={!checked.length || !branchId || action.waiting || !!catalogue.error}
+        onClick={async () => {
+          if (await action.run(() => api.post('/equipment/catalogue/register',{catalogue_ids:checked,branch_id:branchId}),'Equipment registered')) close();
+        }}>{action.waiting ? 'Adding equipment…' : 'Add selected equipment'}</button>
+    </div>
   </div></Dialog>;
 }
 

@@ -98,10 +98,16 @@ async def test_mobile_setup_requires_single_use_code_and_revokes_existing_sessio
 
 
 @pytest.mark.asyncio
-async def test_food_reference_calculates_the_selected_meal_portion(service):
+async def test_food_reference_calculates_the_selected_meal_portion(service, caplog):
     _, client = service
     owner = auth(await login(client, "owner", tenant="elite-fitness"))
     root = "/api/v1/nutrition"
+    with caplog.at_level("INFO", logger="uvicorn.error.formline"):
+        ice_cream = await client.get(root+"/foods", headers=owner, params={"q": "icecream"})
+    assert ice_cream.status_code == 200
+    assert ice_cream.json()["items"][0]["name"].casefold().startswith("ice cream")
+    assert "route=/api/v1/nutrition/foods status=200" in caplog.text
+    assert "icecream" not in caplog.text
     foods = (await client.get(root+"/foods", headers=owner, params={"q": "apples raw with skin"})).json()
     assert any(food["id"] == 171688 for food in foods["items"])
     food = (await client.get(root+"/foods/171688", headers=owner)).json()

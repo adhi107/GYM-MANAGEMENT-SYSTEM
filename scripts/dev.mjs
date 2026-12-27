@@ -1,11 +1,12 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {loadEnvFile} from 'node:process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('..',import.meta.url));
+const {apiRevision} = JSON.parse(readFileSync(resolve(root,'packages/shared-types/api-revision.json'),'utf8'));
 const envPath = resolve(root,'.env');
 if (existsSync(envPath)) loadEnvFile(envPath);
 
@@ -78,8 +79,9 @@ try {
   }
   if (!stopping) {
     if (!health) throw new Error('No healthy Formline API was found at '+target.origin+'.');
-    if (!externalApi && (health.api_revision ?? 0) < 2) {
-      throw new Error('An older Formline API is running at '+target.origin+'. Stop its development terminal and run npm run dev again.');
+    if ((health.api_revision ?? 0) < apiRevision) {
+      const nextStep = externalApi ? 'Update the API configured in API_PROXY.' : 'Stop its development terminal and run npm run dev again.';
+      throw new Error('An older Formline API is running at '+target.origin+'. '+nextStep);
     }
     launch('Web',process.execPath,[resolve(root,'node_modules/vite/bin/vite.js'),'--host','127.0.0.1','--port',webPort,'--strictPort'],
       {...process.env,API_PROXY:target.origin},resolve(root,'apps/web'));

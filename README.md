@@ -66,6 +66,8 @@ npm run dev -w @formline/web
 
 Open [API readiness through the web server](http://127.0.0.1:5173/health) to confirm the browser can reach the updated backend. On Windows, stop Vite and Expo before running `npm ci` again.
 
+The API logs the request method, route, status, request ID, and duration in its terminal. After updating the web app, restart any separately launched API to load the new routes.
+
 Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the API is ready. Submitting requests and signing in require the API on port 8000. The API uses a local SQLite file when `FORMLINE_DATABASE_URL` is unset. Use a MongoDB connection string for the production storage adapter. Set credentials and other deployment parameters through environment variables. Leave the signing secret unset only for a temporary local instance.
 
 ## Demonstrated workflow

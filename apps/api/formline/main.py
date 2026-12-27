@@ -18,7 +18,8 @@ from .fitness_zone import SLUG as FITNESS_ZONE, install_flyer_plans
 from .seed import demo_data
 from .store import PLATFORM, Conflict, Store
 
-logger = logging.getLogger("formline")
+logger = logging.getLogger("uvicorn.error.formline")
+API_REVISION = 3
 requests = Counter("formline_http_requests", "Completed API requests", ("method", "status"))
 latency = Histogram("formline_http_duration_seconds", "API request duration", ("method",))
 
@@ -76,14 +77,17 @@ def create_app(config: Settings | None = None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
-        if request.url.path.startswith("/api/v1"):
+        is_api_request = request.url.path.startswith("/api/")
+        if is_api_request:
             response.headers.setdefault("Cache-Control", "no-store")
         elapsed = time.monotonic() - start
         requests.labels(request.method, response.status_code).inc()
         latency.labels(request.method).observe(elapsed)
-        if response.status_code >= 500:
-            logger.warning("request_failed method=%s status=%s request_id=%s duration_ms=%s",
-                           request.method, response.status_code, request.state.request_id, int(elapsed * 1000))
+        if is_api_request or response.status_code >= 500:
+            route = getattr(request.scope.get("route"), "path", "<unmatched>")
+            logger.log(logging.WARNING if response.status_code >= 500 else logging.INFO,
+                       "request method=%s route=%s status=%s request_id=%s duration_ms=%s",
+                       request.method, route, response.status_code, request.state.request_id, int(elapsed * 1000))
         return response
 
     def error_response(request, status, message, errors=None):
@@ -114,7 +118,7 @@ def create_app(config: Settings | None = None):
         await request.app.state.store.ready()
         if request.app.state.redis is not None:
             await request.app.state.redis.ping()
-        return {"status": "ready", "api_revision": 2}
+        return {"status": "ready", "api_revision": API_REVISION}
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
