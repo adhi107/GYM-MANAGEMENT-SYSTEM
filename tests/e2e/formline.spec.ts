@@ -457,7 +457,7 @@ test('phone sign-in stays within the viewport and supports thumb navigation',asy
   await expect(more.getByRole('link',{name:'Settings',exact:true})).toBeVisible();
   const sheet = await more.boundingBox();
   expect(sheet!.width).toBe(390);
-  expect(sheet!.y+sheet!.height).toBeCloseTo(844,0);
+  await expect.poll(() => more.evaluate(element => element.getBoundingClientRect().bottom)).toBeCloseTo(844,0);
   await page.screenshot({path:'.cache/verification/more-phone.png',animations:'disabled'});
   await page.keyboard.press('Escape');
   await expect(dock.getByRole('button',{name:'More'})).toHaveAttribute('aria-expanded','false');
