@@ -19,6 +19,8 @@ docker compose up --build -d
 
 Copy `.env.example` to `.env` to override Compose defaults. See [deployment](docs/DEPLOYMENT.md) for service profiles, backup and restore.
 
+To develop against MinIO, set `MINIO_IMAGE` in `.env` to an accessible MinIO server image, or tag a local build as `formline/minio:local`. Start it with `docker compose --profile object-storage up -d minio`.
+
 If another application already uses port 8080, set `FORMLINE_GATEWAY_PORT=8082` before starting Compose and open the workspace on port 8082. If you set a custom `FORMLINE_ALLOWED_ORIGINS`, include the new browser origin there.
 
 ### Demo accounts
