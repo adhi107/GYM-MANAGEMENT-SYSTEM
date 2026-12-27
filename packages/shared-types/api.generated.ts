@@ -3,7 +3,9 @@
 export type Asset = {
   "asset_code": string;
   "branch_id"?: string;
+  "catalogue_id"?: string | null;
   "due_on"?: string | null;
+  "instructions"?: string;
   "name": string;
   "notes"?: string;
   "status"?: "operational" | "service" | "retired";
@@ -86,12 +88,24 @@ export type CorrectionInput = {
 export type Credentials = {
   "password": string;
   "remember"?: boolean;
+  "setup_code"?: string | null;
   "tenant"?: string | null;
   "username": string;
 };
 
 export type Device = {
   "token": string;
+};
+
+export type EquipmentRegistration = {
+  "branch_id"?: string;
+  "catalogue_ids": Array<string>;
+};
+
+export type EquipmentSelection = {
+  "asset_code": string;
+  "branch_id"?: string;
+  "catalogue_id": string;
 };
 
 export type Exercise = {
@@ -134,7 +148,9 @@ export type ExpenseInput = {
 };
 
 export type Food = {
-  "name": string;
+  "fdc_id"?: number | null;
+  "grams"?: number | null;
+  "name"?: string;
   "portion"?: string;
 };
 
@@ -217,6 +233,7 @@ export type MemberInput = {
   "name": string;
   "password"?: string | null;
   "phone"?: string;
+  "phone_login"?: boolean;
   "progress_consent"?: boolean;
   "status"?: "active" | "inactive" | "suspended" | "archived" | "trial";
   "trainer_id"?: string | null;
@@ -311,6 +328,10 @@ export type PayrollInput = {
   "salary_minor": number;
 };
 
+export type PhoneSetupInput = {
+  "phone": string;
+};
+
 export type PlanEdit = {
   "load_kg"?: number;
   "member_id"?: string | null;
@@ -402,9 +423,10 @@ export type RoleInput = {
 export type StaffInput = {
   "branch_ids"?: Array<string>;
   "name": string;
-  "password": string;
+  "password"?: string | null;
+  "phone"?: string | null;
   "role": string;
-  "username": string;
+  "username"?: string | null;
 };
 
 export type SubscriptionInput = {
@@ -439,8 +461,9 @@ export type TenantInput = {
   "language"?: string;
   "name": string;
   "owner_name": string;
-  "owner_password": string;
-  "owner_username": string;
+  "owner_password"?: string | null;
+  "owner_phone"?: string | null;
+  "owner_username"?: string | null;
   "plan_id"?: string;
   "slug": string;
   "timezone"?: string;
@@ -489,6 +512,7 @@ export type WorkoutInput = {
 
 export type WorkspaceOwner = {
   "name": string;
-  "password": string;
-  "username": string;
+  "password"?: string | null;
+  "phone"?: string | null;
+  "username"?: string | null;
 };

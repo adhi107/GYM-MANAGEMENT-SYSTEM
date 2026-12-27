@@ -7,6 +7,8 @@ import type {Field} from './ui';
 import {BranchFilter,changeFilters,choices,localDate,MemberSelector,options,route,useAction} from './page-tools';
 import type {Branch,List,PageParams} from './page-tools';
 import {Metric} from './dashboards';
+import {EquipmentAssignments,EquipmentCatalogue} from './equipment';
+import type {CatalogueEquipment} from '@formline/shared-types/equipment';
 
 const areas = [
   {id:'inventory',label:'Inventory',icon:Box},{id:'equipment',label:'Equipment',icon:Dumbbell},
@@ -31,6 +33,8 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
   const [member,setMember] = useState('');
   const [form,setForm] = useState<{id?:string;kind:string;row?:Record<string,any>}>();
   const [cancel,setCancel] = useState<{id:string;trainer_name:string;version:number}>();
+  const [catalogueOpen,setCatalogueOpen] = useState(false);
+  const [assignmentAsset,setAssignmentAsset] = useState<{id:string;name:string;status:string}>();
   const own = !!identity.user.member_id;
   const area = available.find(item => item.id === params.get('area')) || available[0];
   const id = area?.id;
@@ -46,6 +50,7 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
     unique_members:number;hourly:number[];weekdays:number[]}>(id==='analytics' ? route('/analytics',{days:period,branch:branchFilter}) : null);
   const branches = useData<Branch[]>(!own && form ? '/branches' : null);
   const trainers = useData<{id:string;name:string}[]>(form?.kind === 'trainers' ? '/trainers' : null);
+  const equipmentGuides = useData<CatalogueEquipment[]>(form?.kind === 'equipment' ? '/equipment/catalogue' : null);
   const members = useData<List<Member>>(!own && form && ['trainers','allocate'].includes(form.kind) ? '/members?limit=200' : null);
   const action = useAction();
   const currency = identity.tenant?.currency;
@@ -64,7 +69,10 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
     adjust:[{name:'delta',label:'Stock adjustment',type:'number',hint:'Use a negative number for stock leaving.'},{name:'reason',label:'Reason'}],
     equipment:[{name:'name',label:'Equipment name',initial:row?.name},{name:'asset_code',label:'Asset code',initial:row?.asset_code},branch,
       {name:'status',label:'Status',options:choices(['operational','service','retired']),initial:row?.status ?? 'operational'},
-      {name:'due_on',label:'Next service date',type:'date',optional:true,initial:row?.due_on ?? ''},{name:'notes',label:'Notes',optional:true,type:'textarea',initial:row?.notes}],
+      {name:'due_on',label:'Next service date',type:'date',optional:true,initial:row?.due_on ?? ''},{name:'notes',label:'Service notes',optional:true,type:'textarea',initial:row?.notes},
+      {name:'catalogue_id',label:'Equipment guide',initial:row?.catalogue_id ?? 'none',
+        options:[{value:'none',label:'Custom equipment'},...options(equipmentGuides.data)]},
+      {name:'instructions',label:'Instructions for members',type:'textarea',optional:true,initial:row?.instructions}],
     crm:[{name:'name',label:'Lead name',initial:row?.name},{name:'contact',label:'Contact',initial:row?.contact},branch,
       {name:'source',label:'Source',options:choices(['walk_in','website','referral','social','corporate']),initial:row?.source ?? 'walk_in'},
       {name:'stage',label:'Stage',options:choices(['new','contacted','trial','converted','lost']),initial:row?.stage ?? 'new'},
@@ -88,6 +96,11 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
     else if (form.kind === 'allocate') await api.put('/lockers/'+form.id+'/assignment',values);
     else if (form.kind === 'trainers') await api.post('/trainers/sessions',values);
     else if (form.kind === 'wellness') await api.post('/wellness',{...values,member_id:own ? undefined : member});
+    else if (form.kind === 'equipment') {
+      const asset = {...values,catalogue_id:values.catalogue_id === 'none' ? null : values.catalogue_id,instructions:values.instructions ?? ''};
+      if (form.id) await api.put('/equipment/'+form.id,asset);
+      else await api.post('/equipment',asset);
+    }
     else if (form.id) await api.put('/'+form.kind+'/'+form.id,values);
     else await api.post('/'+form.kind,values);
   }
@@ -96,7 +109,9 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
     switch (id) {
       case 'inventory': return [item.name,item.sku,item.quantity,money(item.price_minor,currency),<Status>{item.quantity<=item.reorder_at ? 'Low stock' : 'In stock'}</Status>,
         <button className="button secondary small" onClick={() => setForm({kind:'adjust',id:item.id})}>Adjust stock</button>];
-      case 'equipment': return [item.name,item.asset_code,<Status>{item.status}</Status>,item.due_on ? dateText(item.due_on) : '—',edit];
+      case 'equipment': return [item.name,item.asset_code,<Status>{item.status}</Status>,item.due_on ? dateText(item.due_on) : '—',
+        <div className="row-actions">{edit}{identity.permissions.includes('members') && identity.features.includes('members') &&
+          <button className="button secondary small" onClick={() => setAssignmentAsset({id:item.id,name:item.name,status:item.status})}>Assignments</button>}</div>];
       case 'crm': return [item.name,item.contact,item.source,<Status>{item.stage}</Status>,item.follow_up ? dateText(item.follow_up) : '—',edit];
       case 'lockers': return [item.name,<Status>{item.assignment ? 'Assigned' : item.status}</Status>,item.assignment?.member_name || '—',
         item.assignment ? dateText(item.assignment.expires_on) : '—',item.assignment ?
@@ -154,6 +169,7 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
         to={route('services',{area:id,branch:branchFilter,filter:queue.value})}/>
     </div>}
     {area && <Panel title={area.label} action={<>
+      {id === 'equipment' && <button className="button secondary small" onClick={() => setCatalogueOpen(true)}><Plus size={15}/>Add from catalogue</button>}
       {id === 'wellness' && !own && <MemberSelector member={member} onChange={setMember}/>}
       {canExport && exportColumns && !!rows?.length && <DownloadButton
         onClick={() => downloadTable(area.id+'.csv',exportColumns,rows.map(row =>
@@ -198,7 +214,9 @@ export function ServicesPage({identity,params}: {identity:Identity;params:PagePa
         <tr key={item.id}>{cells(item).map((cell,index) => <td key={index}>{cell}</td>)}</tr>)}</Table> :
         (data.data || !path && id !== 'analytics') && <Empty title={id === 'wellness' && !own && !member ? 'Choose a member' : 'No matching records'}/>}
     </Panel>}
-    {form && (branches.isLoading || trainers.isLoading || members.isLoading ? <Loading/> :
+    {catalogueOpen && <EquipmentCatalogue branch={branchFilter} close={() => setCatalogueOpen(false)}/>}
+    {assignmentAsset && <EquipmentAssignments asset={assignmentAsset} close={() => setAssignmentAsset(undefined)}/>}
+    {form && (branches.isLoading || trainers.isLoading || members.isLoading || equipmentGuides.isLoading ? <Loading/> :
       <FormDialog title={form.id && form.row ? 'Edit '+area?.label.toLowerCase() : actions[form.kind]} fields={fields[form.kind]} onClose={() => setForm(undefined)} onSave={save}/>)}
     {cancel && <Dialog title="Cancel training appointment" onClose={() => setCancel(undefined)}><div className="dialog-form">
       <p>Cancel the appointment with {cancel.trainer_name} and make the time available again.</p>{action.feedback}

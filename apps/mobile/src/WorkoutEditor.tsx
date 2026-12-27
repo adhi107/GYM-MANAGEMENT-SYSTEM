@@ -2,6 +2,8 @@ import {useState} from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {Exercise, WorkoutProgram, WorkoutTemplate} from '@formline/shared-types';
+import {workoutLevels} from '@formline/shared-types/form-options';
+import {ExerciseChoices} from './ExerciseChoices';
 import {api} from './client';
 
 type Palette = {background:string;panel:string;text:string;muted:string;border:string;accent:string};
@@ -68,7 +70,9 @@ export default function WorkoutEditor({routine,colors,onClose,onSaved}: {
         {program ? label('Changes apply to upcoming sessions and preserve completed workouts.') :
           routine.built_in ? label('Save a version of this starter template for your gym.') : null}
         {field('Workout name',title,setTitle)}
-        <View style={styles.row}>{field('Focus',focus,setFocus)}{field('Level',level,setLevel)}</View>
+        {field('Focus',focus,setFocus)}
+        {label('Level')}
+        <View style={styles.row}>{[...new Set([...workoutLevels,level])].map(value => chip(value,() => setLevel(value),value === level))}</View>
         {field('Trainer instructions',notes,setNotes)}
         {program && field('End date (YYYY-MM-DD)',ends,setEnds)}
         <View style={styles.row}>
@@ -77,6 +81,7 @@ export default function WorkoutEditor({routine,colors,onClose,onSaved}: {
         </View>
         {exercises.map((item,index) => <View key={index} style={[styles.exercise,{borderColor:colors.border,backgroundColor:colors.panel}]}>
           {field('Exercise '+(index+1)+' name',item.title,value => update(index,{title:value}))}
+          <ExerciseChoices value={item.title} colors={colors} onSelect={value => update(index,{title:value})}/>
           {cadence === 'weekly' && <View style={styles.row}>{Array.from({length:7},(_,day) => chip('Day '+(day+1),
             () => update(index,{day:day+1}),(item.day ?? 1) === day+1))}</View>}
           <View style={styles.row}>

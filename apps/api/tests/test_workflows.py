@@ -67,6 +67,81 @@ async def provision(client, admin, slug):
 
 
 @pytest.mark.asyncio
+async def test_mobile_setup_requires_single_use_code_and_revokes_existing_session(service):
+    _, client = service
+    admin = await login(client, "superadmin")
+    original = await provision(client, admin, "mobile-setup")
+    base = "/api/v1"
+    phone = "+919876500011"
+    credentials = {"username": "98765 00011", "password": "12345", "tenant": "mobile-setup"}
+    owner_setup = base + "/platform/tenants/mobile-setup/owners/owner/phone-setup"
+    assert (await client.post(owner_setup, headers=auth(original), json={"phone": phone})).status_code == 403
+    result = await client.post(owner_setup, headers=auth(admin), json={"phone": phone})
+    assert result.status_code == 200, result.text
+    setup = result.json()["login_setup"]
+    assert setup["username"] == phone
+    assert (await client.get(base+"/auth/me", headers=auth(original))).status_code == 401
+    assert (await client.post(base+"/auth/login", json=credentials)).status_code == 401
+    signed_in = await client.post(base+"/auth/login", json={**credentials, "setup_code": setup["code"]})
+    assert signed_in.status_code == 200, signed_in.text
+    pending = signed_in.json()
+    assert pending["user"]["must_change_password"]
+    assert (await client.get(base+"/members", headers=auth(pending))).status_code == 403
+    assert (await client.post(base+"/auth/login", json={**credentials, "setup_code": setup["code"]})).status_code == 401
+    changed = await client.post(base+"/auth/password", headers=auth(pending), json={"current": "12345", "password": PASS})
+    assert changed.status_code == 200, changed.text
+    owner = await login(client, phone, PASS, "mobile-setup")
+    assert owner["user"]["id"] == original["user"]["id"]
+    assert not owner["user"]["must_change_password"]
+    duplicate = await client.post(base+"/staff", headers=auth(owner), json={"name": "Staff", "role": "trainer", "phone": phone})
+    assert duplicate.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_food_reference_calculates_the_selected_meal_portion(service):
+    _, client = service
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    root = "/api/v1/nutrition"
+    foods = (await client.get(root+"/foods", headers=owner, params={"q": "apples raw with skin"})).json()
+    assert any(food["id"] == 171688 for food in foods["items"])
+    food = (await client.get(root+"/foods/171688", headers=owner)).json()
+    nutrients = {row["id"]: row["per_100_g"] for row in food["nutrients"]}
+    assert nutrients[1008] == 52
+    assert nutrients[1003] == 0.26
+    assert nutrients[1004] == 0.17
+    plan = await client.post(root+"/templates", headers=owner, json={"title": "Apple portion", "cadence": "daily", "meals": [
+        {"day": 1, "slot": "breakfast", "title": "Apple", "foods": [{"fdc_id": 171688, "grams": 250}], "calories": 1},
+    ]})
+    assert plan.status_code == 201, plan.text
+    meal = plan.json()["meals"][0]
+    assert meal["calories"] == 130
+    assert meal["protein_g"] == 0.65
+    assert meal["fat_g"] == 0.425
+    assert meal["foods"][0]["portion"] == "250 g"
+
+
+@pytest.mark.asyncio
+async def test_equipment_catalogue_and_member_assignment_are_tenant_scoped(service):
+    _, client = service
+    root = "/api/v1/equipment"
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    member = auth(await login(client, "customer", tenant="elite-fitness"))
+    templates = await client.get(root+"/catalogue", headers=owner)
+    assert templates.status_code == 200 and len(templates.json()) >= 20
+    assets = await client.post(root+"/catalogue/register", headers=owner, json={"catalogue_ids": ["rower", "treadmill"]})
+    assert assets.status_code == 201 and len(assets.json()) == 2, assets.text
+    path = root+"/"+assets.json()[0]["id"]+"/assignments/maya"
+    assert (await client.put(path, headers=member)).status_code == 403
+    assert (await client.put(path, headers=owner)).status_code == 200
+    assigned = (await client.get(root+"/assigned", headers=member)).json()
+    assert assigned[0]["guide"]["technique"]
+    other_owner = auth(await login(client, "fitness-zone-owner", tenant="fitness-zone-attili"))
+    assert (await client.put(path, headers=other_owner)).status_code == 404
+    assert (await client.delete(path, headers=owner)).status_code == 204
+    assert (await client.get(root+"/assigned", headers=member)).json() == []
+
+
+@pytest.mark.asyncio
 async def test_platform_gym_controls_isolate_usage_assets_plans_and_access(service):
     _, client = service
     admin_session = await login(client, "superadmin")

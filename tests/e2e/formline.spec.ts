@@ -12,23 +12,34 @@ async function demo(page:Page, role:string) {
   await expect(page.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
 }
 
-async function login(page:Page,username:string,password:string,workspace?:string) {
+async function login(page:Page,username:string,password:string,workspace?:string,setupCode?:string) {
   await page.goto('/?signin=1',{waitUntil:'commit'});
-  await page.getByLabel('Username or email').fill(username);
+  await page.getByLabel('Mobile number, username or email').fill(username);
   await page.getByLabel('Password',{exact:true}).fill(password);
   if (workspace) {
     await page.getByRole('button',{name:'Use workspace code'}).click();
     await page.getByLabel('Workspace code',{exact:true}).fill(workspace);
   }
+  if (setupCode) {
+    await page.getByRole('button',{name:'Use a setup code'}).click();
+    await page.getByLabel('Setup code',{exact:true}).fill(setupCode);
+  }
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
 }
 
-async function changeTemporary(page:Page) {
+async function changeTemporary(page:Page,current = temp) {
   const gate = page.getByRole('dialog',{name:'Change temporary password'});
-  await gate.getByLabel('Temporary password').fill(temp);
+  await gate.getByLabel('Temporary password').fill(current);
   await gate.getByLabel('New password').fill(permanent);
   await gate.getByRole('button',{name:'Change password',exact:true}).click();
   await expect(gate).toBeHidden();
+}
+
+async function readSetupCode(page:Page) {
+  const details = page.getByRole('dialog',{name:'First sign-in details'});
+  const code = await details.locator('code').innerText();
+  await details.getByRole('button',{name:'Done',exact:true}).click();
+  return code;
 }
 
 test('gym provisioning and complete role-based operating flow',async ({browser,baseURL}) => {
@@ -41,11 +52,10 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   await provision.getByLabel('Gym name').fill('Verification '+workspace);
   await provision.getByLabel('Workspace code').fill(workspace);
   await provision.getByLabel('Owner full name').fill('New Owner');
-  await provision.getByLabel('Owner username').fill('verify-owner');
-  await provision.getByLabel('Owner temporary password').fill(temp);
+  await provision.getByLabel('Owner mobile number').fill('9876500001');
   await provision.getByLabel('Subscription plan').selectOption({label:'Professional'});
   await provision.getByRole('button',{name:'Create gym',exact:true}).click();
-  await expect(provision).toBeHidden();
+  const ownerCode = await readSetupCode(admin);
   await admin.getByLabel('Search gyms').fill(workspace);
   await admin.getByRole('row').filter({hasText:workspace}).getByRole('button',{name:'Manage'}).click();
   const gymSettings = admin.getByRole('dialog',{name:'Verification '+workspace});
@@ -56,8 +66,8 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   await expect(gymSettings.getByRole('checkbox',{name:'Progress',exact:true})).toBeChecked();
 
   const owner = await browser.newPage({baseURL});
-  await login(owner,'verify-owner',temp,workspace);
-  await changeTemporary(owner);
+  await login(owner,'9876500001','12345',workspace,ownerCode);
+  await changeTemporary(owner,'12345');
   await owner.getByRole('link',{name:'Memberships',exact:true}).click();
   await owner.getByRole('button',{name:'Create plan'}).click();
   let dialog = owner.getByRole('dialog');
@@ -71,10 +81,10 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   await dialog.getByLabel('Full name').fill('Verification Member');
   await dialog.getByLabel('Email').fill('verification@example.test');
   await dialog.getByLabel('Joining weight (kg)').fill('80');
-  await dialog.getByLabel('Member login username').fill('verify-member');
-  await dialog.getByLabel('Temporary password').fill(temp);
+  await dialog.getByLabel('Phone',{exact:true}).fill('9876500002');
   await dialog.getByLabel('Member consents to staff viewing progress').check();
   await dialog.getByRole('button',{name:'Save changes'}).click();
+  const memberCode = await readSetupCode(owner);
   await expect(dialog).toBeHidden();
   await expect(owner.getByRole('row').filter({hasText:'Verification Member'})).toBeVisible();
   await owner.getByRole('link',{name:'Memberships',exact:true}).click();
@@ -104,8 +114,8 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   expect((await publicPlans.json()).plans).toContainEqual(expect.objectContaining({id:planId,price_minor:129950,joining_fee_minor:5000}));
 
   const member = await browser.newPage({baseURL});
-  await login(member,'verify-member',temp,workspace);
-  await changeTemporary(member);
+  await login(member,'9876500002','12345',workspace,memberCode);
+  await changeTemporary(member,'12345');
   await expect(member.getByText('Verification 30-day plan',{exact:true})).toBeVisible();
   await member.getByRole('link',{name:'Attendance',exact:true}).click();
   await member.getByRole('button',{name:'Check in',exact:true}).click();
@@ -175,7 +185,7 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   await workoutEdit.getByRole('button',{name:'Save workout changes'}).click();
   await expect(workoutEdit).toBeHidden();
   await expect(assigned).toContainText('Update starts');
-  await login(member,'verify-member',permanent,workspace);
+  await login(member,'9876500002',permanent,workspace);
   await expect(member.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
   await member.getByRole('link',{name:'Workouts',exact:true}).click();
   await expect(member.getByRole('heading',{name:'Daily workout schedule'})).toBeVisible();
@@ -195,7 +205,7 @@ test('gym provisioning and complete role-based operating flow',async ({browser,b
   await expect(member.getByRole('link',{name:'Progress',exact:true})).toHaveCount(0,{timeout:15000});
   await expect(member.getByText('This module is unavailable')).toBeVisible();
   const response = await member.request.post(api+'/auth/login',{
-    headers:{'X-Formline-Client':'native'},data:{username:'verify-member',password:permanent,tenant:workspace},
+    headers:{'X-Formline-Client':'native'},data:{username:'9876500002',password:permanent,tenant:workspace},
   });
   expect(response.ok()).toBeTruthy();
   const token = (await response.json()).access_token;
@@ -282,7 +292,13 @@ test('trainer assigns a meal plan and a group class to a member on a phone',asyn
   await dialog.getByLabel('Repeat cycle').selectOption('weekly');
   await dialog.getByRole('button',{name:'Add meal'}).click();
   await dialog.getByLabel('Meal name').fill('Oats and fruit');
-  await dialog.getByLabel('Foods and portions').fill('Oats | ½ cup\nBanana | 1');
+  await dialog.getByRole('button',{name:'Choose food',exact:true}).click();
+  const foods = trainer.getByRole('dialog',{name:'Choose a food and portion'});
+  await foods.getByLabel('Food name').fill('Bananas, raw');
+  await foods.getByRole('button',{name:'Search',exact:true}).click();
+  await foods.getByRole('button',{name:/^Bananas, raw.*SR Legacy/i}).first().click();
+  await foods.getByRole('button',{name:'250 g',exact:true}).click();
+  await foods.getByRole('button',{name:'Add selected food'}).click();
   await dialog.getByRole('button',{name:'Save meal plan'}).click();
   await expect(dialog).toBeHidden();
   const planCard = trainer.getByRole('article').filter({hasText:planName});
@@ -328,7 +344,7 @@ test('trainer assigns a meal plan and a group class to a member on a phone',asyn
   await expect(member.getByRole('heading',{name:planName})).toBeVisible();
   await member.getByRole('button',{name:'Mark complete',exact:true}).click();
   await expect(member.getByText('Meal completed',{exact:true})).toBeVisible();
-  await expect(member.getByText('Oats · ½ cup')).toBeVisible();
+  await expect(member.getByText(/Bananas, raw.*250 g/i)).toBeVisible();
   expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   mkdirSync('.cache/screenshots',{recursive:true});
   await member.screenshot({path:'.cache/screenshots/member-nutrition-phone.png',fullPage:true});
@@ -389,7 +405,7 @@ test('desktop, tablet, and phone layouts',async ({page}) => {
   await page.setViewportSize({width:1440,height:1000});
   await page.goto('/');
   await expect(page.getByRole('heading',{name:'About the gym'})).toBeVisible();
-  await expect(page.getByLabel('Username or email')).toHaveCount(0);
+  await expect(page.getByLabel('Mobile number, username or email')).toHaveCount(0);
   await page.getByRole('navigation',{name:'Website'}).getByRole('link',{name:'Sign in',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
   await page.screenshot({path:'.cache/verification/login-desktop.png',animations:'disabled'});
@@ -408,10 +424,29 @@ test('desktop, tablet, and phone layouts',async ({page}) => {
 });
 
 
+test('members can compare food portions and calculate adult BMI',async ({page}) => {
+  await demo(page,'Member');
+  await page.getByRole('link',{name:'Nutrition & BMI',exact:true}).click();
+  await page.getByLabel('Food name').fill('apples raw with skin');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
+  await page.getByRole('button',{name:/^Apples, raw, with skin.*Food Distribution Program.*SR Legacy/i}).click();
+  const summary = page.getByLabel('Nutrients for 100 g');
+  await expect(summary).toContainText('52 kcal');
+  await page.getByRole('button',{name:'250 g',exact:true}).click();
+  await expect(page.getByLabel('Nutrients for 250 g')).toContainText('130 kcal');
+  await expect(page.getByLabel('Nutrients for 250 g')).toContainText('0.425 g');
+  await page.getByRole('link',{name:'BMI calculator',exact:true}).click();
+  await page.getByLabel('Height (cm)',{exact:true}).fill('180');
+  await page.getByLabel('Weight (kg)',{exact:true}).fill('72');
+  await page.getByRole('checkbox',{name:'I am 20 or older'}).check();
+  await expect(page.getByRole('heading',{name:/BMI 22.22/})).toBeVisible();
+  await expect(page.getByText('Within the healthy BMI range at this height.',{exact:true})).toBeVisible();
+});
+
 test('phone sign-in stays within the viewport and supports thumb navigation',async ({page}) => {
   await page.setViewportSize({width:320,height:740});
   await page.goto('/?signin=1');
-  const username = page.getByLabel('Username or email');
+  const username = page.getByLabel('Mobile number, username or email');
   const password = page.getByLabel('Password',{exact:true});
   const signIn = page.getByRole('button',{name:'Sign in',exact:true});
   await expect(signIn).toBeVisible();

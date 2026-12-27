@@ -122,16 +122,19 @@ export function Dialog({title,onClose,children,className,id,closeOnBackdrop}: {
 
 export type Field = {
   name: string; label: string; type?: string; options?: {value: string; label: string}[];
+  suggestions?: string[];
   optional?: boolean; initial?: string | number | boolean; placeholder?: string; min?: number; max?: number; step?: string; hint?: string; minLength?: number;
 };
 
-export function FormDialog({title, fields, submit, onClose, onSave, preview}: {
-  title: string; fields: Field[]; submit?: string; onClose: () => void; onSave: (values: Record<string, any>) => Promise<unknown>;
+export function FormDialog<T>({title, fields, submit, onClose, onSave, onSaved, preview}: {
+  title: string; fields: Field[]; submit?: string; onClose: () => void; onSave: (values: Record<string, any>) => Promise<T>;
+  onSaved?: (result: T) => void;
   preview?: (values?: FormData) => ReactNode;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [previewValues,setPreviewValues] = useState<FormData>();
+  const choicesId = useId();
   const client = useQueryClient();
   async function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -148,10 +151,11 @@ export function FormDialog({title, fields, submit, onClose, onSave, preview}: {
     setError(null);
     setSaving(true);
     try {
-      await onSave(values);
+      const result = await onSave(values);
       await client.invalidateQueries();
       useApp.getState().setNotice('Changes saved');
-      onClose();
+      if (onSaved) onSaved(result);
+      else onClose();
     } catch (cause) {
       setError(cause);
     } finally {
@@ -171,7 +175,11 @@ export function FormDialog({title, fields, submit, onClose, onSave, preview}: {
           <textarea aria-label={field.label} name={field.name} required={!field.optional} defaultValue={String(field.initial ?? '')} rows={3}/>
           : <input aria-label={field.label} type={field.type || 'text'} name={field.name} required={!field.optional} min={field.min}
             max={field.max} step={field.step} minLength={field.minLength ?? (field.type === 'password' ? 14 : undefined)}
+            list={field.suggestions?.length ? choicesId+'-'+field.name : undefined}
             defaultValue={String(field.initial ?? '')} placeholder={field.placeholder}/>}
+        {!!field.suggestions?.length && <datalist id={choicesId+'-'+field.name}>
+          {field.suggestions.map(value => <option key={value} value={value}/>)}
+        </datalist>}
         {field.hint && <small>{field.hint}</small>}
       </label>)}</div>
     {preview?.(previewValues)}{error !== null && <ErrorState error={error}/>}

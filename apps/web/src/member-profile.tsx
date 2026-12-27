@@ -67,6 +67,8 @@ export function MemberProfile({id, identity, open}: {id:string;identity:Identity
         </div>
         <div className="page-actions">
           {!coach && !archived && <button className="button secondary" onClick={() => open('edit-member:' + id)}>Edit profile</button>}
+          {enabled && identity.permissions.includes('manage_roles') && <button className="button secondary"
+            onClick={() => open('phone-setup:' + id)}>Set up mobile sign-in</button>}
           {!coach && <button className="button secondary" onClick={() => setLifecycle(accessAction)}>
             {accessAction === 'deactivate' ? <UserMinus size={16}/> : <ShieldCheck size={16}/>}
             {lifecycleText[accessAction][0]}</button>}

@@ -1,4 +1,5 @@
 import type {Identity,Member} from '@formline/shared-types';
+import {exerciseNames} from '@formline/shared-types/form-options';
 import {useState} from 'react';
 import {api} from './state';
 import {Dialog,ErrorState,FormDialog,Loading,money,useData} from './ui';
@@ -6,6 +7,8 @@ import type {Field} from './ui';
 import {choices,options} from './page-tools';
 import type {Branch,List,Plan} from './page-tools';
 import {ScheduleClass} from './class-tools';
+import {AccountSetupForm,ResetMobileSignIn} from './account-setup';
+import type {LoginSetupResult} from './account-setup';
 
 const states = choices(['active','inactive','suspended','trial']);
 
@@ -49,12 +52,14 @@ export function GymAction({keyName,identity,close}: {keyName:string;identity:Ide
   const plans = useData<Plan[]>(['membership','plan-presentation','edit-plan'].includes(key) ? '/membership-plans' : null);
   const branches = useData<Branch[]>(['member','checkin','class'].includes(key) ? '/branches' : null);
   const staff = useData<{id:string;name:string;role:string}[]>(key === 'member' && identity.permissions.includes('manage_roles') ? '/staff' : null);
-  const person = useData<Member>(['edit-member','change-trainer'].includes(key) || (memberPicker && id) ? '/members/'+encodeURIComponent(id) : null);
+  const person = useData<Member>(['edit-member','change-trainer','phone-setup'].includes(key) || (memberPicker && id) ? '/members/'+encodeURIComponent(id) : null);
   const trainers = useData<{id:string;name:string}[]>(key === 'change-trainer' ? '/members/'+encodeURIComponent(id)+'/trainers' : null);
   if ([members,plans,branches,person,staff,trainers].some(query => query.isLoading)) return <Dialog title="Loading" onClose={close}><Loading/></Dialog>;
   const error = [members,plans,branches,person,staff,trainers].find(query => query.error)?.error;
   if (error) return <Dialog title="Unable to open form" onClose={close}><ErrorState error={error}/></Dialog>;
   if (key === 'class') return <ScheduleClass identity={identity} branches={branches.data ?? []} close={close}/>;
+  if (key === 'phone-setup') return <ResetMobileSignIn endpoint={'/members/'+encodeURIComponent(id)+'/phone-setup'}
+    phone={person.data?.phone} close={close}/>;
   const branch:Field = {name:'branch_id',label:'Branch',initial:branches.data?.[0]?.id || 'main',options:options(branches.data)};
   const memberOptions = options(members.data?.items);
   const selectedMember = person.data;
@@ -76,19 +81,20 @@ export function GymAction({keyName,identity,close}: {keyName:string;identity:Ide
   const moneyPayload = ({amount,...rest}:Record<string,any>) =>
     ({...rest,amount_minor:Math.round(amount*100),idempotency_key:crypto.randomUUID()});
   const workout:Field[] = [
-    {name:'title',label:'Exercise or session'},{name:'sets',label:'Sets',type:'number',min:1,initial:3},
+    {name:'title',label:'Exercise or session',suggestions:exerciseNames},{name:'sets',label:'Sets',type:'number',min:1,initial:3},
     {name:'reps',label:'Repetitions',type:'number',min:1,initial:10},{name:'load_kg',label:'Load (kg)',type:'number',min:0,step:'0.1',initial:0},
     {name:'minutes',label:'Duration (minutes)',type:'number',min:0,initial:30},{name:'notes',label:'Notes',optional:true,type:'textarea'},
   ];
-  const forms:Record<string,{title:string;fields:Field[];save:(values:Record<string,any>)=>Promise<unknown>}> = {
-    member:{title:'Add member',fields:[
+  if (key === 'member') return <AccountSetupForm title="Add member" onClose={close} fields={[
       {name:'name',label:'Full name'},{name:'email',label:'Email',type:'email',optional:true},{name:'phone',label:'Phone',type:'tel',optional:true},branch,
       {name:'joined_on',label:'Joining date',type:'date',optional:true},{name:'status',label:'Status',options:states,initial:'active'},
       {name:'trainer_id',label:'Assigned trainer',optional:true,options:options(staff.data?.filter(row => ['trainer','coach','nutrition'].includes(row.role)))},
       {name:'baseline_kg',label:'Joining weight (kg)',type:'number',min:1,step:'0.1',optional:true},
-      {name:'username',label:'Member login username',optional:true},{name:'password',label:'Temporary password',type:'password',optional:true},
       {name:'goal',label:'Fitness goal',type:'textarea',optional:true},{name:'progress_consent',label:'Member consents to staff viewing progress',type:'checkbox'}
-    ],save:values => api.post('/members',values)},
+    ]} onSave={values => api.post<LoginSetupResult>('/members',{
+      ...values,phone_login:Boolean(values.phone) && ['active','trial'].includes(values.status),
+    })}/>;
+  const forms:Record<string,{title:string;fields:Field[];save:(values:Record<string,any>)=>Promise<unknown>}> = {
     'edit-member':{title:'Edit member',fields:[
       {name:'name',label:'Full name',initial:person.data?.name},{name:'phone',label:'Phone',type:'tel',optional:true,initial:person.data?.phone},
       {name:'status',label:'Status',options:states,initial:person.data?.status},{name:'goal',label:'Fitness goal',type:'textarea',optional:true,initial:person.data?.goal},

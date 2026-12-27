@@ -12,12 +12,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, ValidationError
 
-from .auth import Current, create_user, sign, verify
+from .auth import Current, create_phone_user, create_user, reset_phone_user, sign, verify
 from .cache import invalidate_catalogue
 from .in_app import class_notices
 from .domain import (ACTIVE_MEMBER, AttendanceInput, ClassCancellation, ClassInput, ClassUpdate, CorrectionInput, FreezeInput, GymPlan, Identifier, Input,
-                     MeasurementInput, MemberInput, MemberPatch, MembershipInput, PlanPresentation, PlanUpdate, WorkoutInput,
-                     attendance_seconds, audit, deny, local_today, missing, now, parse_time, stamp)
+                     MeasurementInput, MemberInput, MemberPatch, MembershipInput, PhoneSetupInput, PlanPresentation,
+                     PlanUpdate, WorkoutInput, attendance_seconds, audit, deny, local_today, missing, mobile_number,
+                     now, parse_time, stamp)
 from .store import PLATFORM, Conflict, Doc
 
 router = APIRouter(tags=["Gym operations"])
@@ -70,6 +71,12 @@ async def new_member(actor, payload: MemberInput, record_id=None):
             missing("Trainer is unavailable")
     if bool(payload.username) != bool(payload.password):
         raise HTTPException(422, "Provide both a username and a temporary password")
+    if payload.phone_login and (payload.username or payload.status not in ACTIVE_MEMBER):
+        raise HTTPException(422, "Mobile sign-in is available for active or trial members without other sign-in details")
+    try:
+        phone = mobile_number(payload.phone) if payload.phone_login else None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     await ensure_member_capacity(actor)
     if payload.email:
         existing = await actor.store.find("members", actor.tenant_id, email=payload.email)
@@ -78,17 +85,27 @@ async def new_member(actor, payload: MemberInput, record_id=None):
     if payload.username and await actor.store.get("users", actor.tenant_id, payload.username.casefold()):
         raise Conflict("Username is already in use")
     key = record_id or uuid4().hex
-    data = payload.model_dump(mode="json", exclude={"username", "password"})
+    data = payload.model_dump(mode="json", exclude={"username", "password", "phone_login"})
     data["joined_on"] = (payload.joined_on or local_today(actor.tenant)).isoformat()
     data["created_at"] = stamp()
-    if payload.username:
-        await create_user(actor.store, actor.tenant_id, payload.username, payload.password, payload.name,
-                          "customer", member_id=key, branches=[payload.branch_id], must_change=True, email=payload.email or None)
-    member = (await actor.store.ensure("members", actor.tenant_id, key, data) if record_id else
-              await actor.store.add("members", actor.tenant_id, data, key))
+    setup = None
+    account = None
+    if phone:
+        account, setup = await create_phone_user(actor.store, actor.tenant_id, phone, payload.name, "customer",
+                                                 member_id=key, branches=[payload.branch_id], email=payload.email or None)
+    elif payload.username:
+        account = await create_user(actor.store, actor.tenant_id, payload.username, payload.password, payload.name,
+                                    "customer", member_id=key, branches=[payload.branch_id], must_change=True, email=payload.email or None)
+    try:
+        member = (await actor.store.ensure("members", actor.tenant_id, key, data) if record_id else
+                  await actor.store.add("members", actor.tenant_id, data, key))
+    except Exception:
+        if account and not await actor.store.get("members", actor.tenant_id, key):
+            await actor.store.delete("users", actor.tenant_id, account["id"])
+        raise
     if payload.progress_consent:
         await audit(actor.store, actor.tenant_id, actor.user["id"], "consent.recorded", key, progress=True)
-    return actor.public_member(member)
+    return actor.public_member(member) | ({"login_setup": setup} if setup else {})
 
 
 async def filtered_members(actor, q, branch, status, joined_from, joined_through):
@@ -126,6 +143,25 @@ async def member_create(payload: MemberInput, actor: Current):
     row = await new_member(actor, payload)
     await audit(actor.store, actor.tenant_id, actor.user["id"], "member.created", row["id"])
     return row
+
+
+@router.post("/members/{member_id}/phone-setup")
+async def member_phone_setup(member_id: Identifier, payload: PhoneSetupInput, actor: Current):
+    actor.require("manage_roles")
+    actor.require("members")
+    member = await actor.member(member_id)
+    if member["status"] not in ACTIVE_MEMBER:
+        raise Conflict("Activate the member before setting up sign-in")
+    users = await actor.store.find("users", actor.tenant_id, member_id=member_id)
+    if len(users) > 1:
+        raise Conflict("Multiple accounts are linked to this member")
+    if users:
+        setup = await reset_phone_user(actor.store, users[0], payload.phone)
+    else:
+        _, setup = await create_phone_user(actor.store, actor.tenant_id, payload.phone, member["name"], "customer",
+                                           member_id=member_id, branches=[member["branch_id"]], email=member.get("email") or None)
+    await audit(actor.store, actor.tenant_id, actor.user["id"], "member.phone_setup_issued", member_id)
+    return {"login_setup": setup}
 
 
 def csv_cell(value):

@@ -36,7 +36,7 @@ async def demo_data(store: Store):
     tenant = await store.get("tenants", PLATFORM, DEMO_TENANT)
     if not tenant:
         try:
-            tenant = await provision(store, payload, demo=True)
+            tenant, _ = await provision(store, payload, demo=True)
         except Conflict:
             tenant = await store.get("tenants", PLATFORM, DEMO_TENANT)
     for workspace, username, name, role, member_id in (

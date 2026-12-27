@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import type {CSSProperties,FormEvent,ReactNode} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
-import {Activity,Bell,Box,Building2,CalendarDays,ChevronDown,ChevronRight,ClipboardList,Clock3,Dumbbell,Ellipsis,History,House,LayoutDashboard,LogOut,Menu,Moon,ScanLine,Search,Settings,ShieldCheck,SlidersHorizontal,Sun,TrendingUp,UserRound,UsersRound,Utensils,Wallet,X} from 'lucide-react';
+import {Activity,Bell,Box,Building2,CalendarDays,ChevronDown,ChevronRight,ClipboardList,Clock3,Dumbbell,Ellipsis,HeartPulse,History,House,LayoutDashboard,LogOut,Menu,Moon,ScanLine,Search,Settings,ShieldCheck,SlidersHorizontal,Sun,TrendingUp,UserRound,UsersRound,Utensils,Wallet,X} from 'lucide-react';
 import type {LucideIcon} from 'lucide-react';
 import type {Identity} from '@formline/shared-types';
 import {business} from '@formline/shared-types/branding';
@@ -26,6 +26,8 @@ const Platform = lazy(() => import('./platform').then(m => ({default:m.PlatformP
 const SettingsPage = lazy(() => import('./settings').then(m => ({default:m.SettingsPage})));
 const ServicesPage = lazy(() => import('./services').then(m => ({default:m.ServicesPage})));
 const GymAction = lazy(() => import('./gym-action').then(m => ({default:m.GymAction})));
+const MyEquipment = lazy(() => import('./equipment').then(m => ({default:m.MyEquipment})));
+const HealthTools = lazy(() => import('./health-tools').then(m => ({default:m.HealthTools})));
 
 type Nav = {id:string;label:string;icon:LucideIcon};
 type Notice = {id:string;subject:string;body:string;read:boolean;link?:string};
@@ -124,13 +126,17 @@ function Workspace({initial}: {initial:Identity}) {
   const theme = useApp(state => state.theme);
   const toggleTheme = useApp(state => state.toggleTheme);
   const isPlatform = identity.user.tenant_id === '_platform';
+  const member = !!identity.user.member_id;
   const recordsAllowed = records.filter(item => identity.features.includes(item.id) && identity.permissions.includes(item.id));
   const services = ['inventory','equipment','crm','lockers','payroll','trainers','wellness','analytics'].some(key => identity.permissions.includes(key) && identity.features.includes(key));
-  const navigation:Nav[] = [{id:'overview',label:'Overview',icon:LayoutDashboard},...(isPlatform ? platform : [...recordsAllowed,...(services ? [{id:'services',label:'Gym services',icon:Box}] : [])])];
+  const navigation:Nav[] = [{id:'overview',label:'Overview',icon:LayoutDashboard},
+    ...(isPlatform ? platform : [...recordsAllowed,...(services ? [{id:'services',label:'Gym services',icon:Box}] : [])]),
+    ...(member && identity.features.includes('equipment') ? [{id:'my-equipment',label:'My equipment',icon:Dumbbell}] : []),
+    {id:'health-tools',label:'Nutrition & BMI',icon:HeartPulse},
+  ];
   const gym = identity.tenant ?? {name:'Platform Admin'};
   const workspace = gym.name;
   const headline = navigation.find(item => item.id === page)?.label || 'Settings';
-  const member = !!identity.user.member_id;
   const role = identity.user.role === 'owner' ? 'Gym owner' : identity.user.role === 'superadmin' ? 'Super admin' : identity.user.role.replaceAll('_',' ');
   const mobileTabs:Nav[] = member ? [
     {id:'overview',label:'Home',icon:House},{id:'workouts',label:'Workout',icon:Dumbbell},
@@ -234,7 +240,8 @@ function Workspace({initial}: {initial:Identity}) {
         <Suspense fallback={<Loading/>}>
           {page === 'settings' ? <SettingsPage identity={identity}/> : !enabled ?
             <Empty title="This module is unavailable"><a href="#overview" className="text-link">Return to overview</a></Empty> :
-            isPlatform ? <Platform view={page} params={params} identity={identity}/> : page === 'overview' ?
+            page === 'health-tools' ? <HealthTools bmi={params.get('view') === 'bmi'} fdcId={params.get('food')} grams={params.get('grams')}/> :
+            page === 'my-equipment' ? <MyEquipment/> : isPlatform ? <Platform view={page} params={params} identity={identity}/> : page === 'overview' ?
               member ? <MemberOverview identity={identity} open={setDialog}/> : <GymOverview identity={identity} open={setDialog}/> :
                 pages[page]}
           {dialog && !['search','notifications'].includes(dialog) && <GymAction key={dialog} keyName={dialog} identity={identity} close={() => setDialog('')}/>}

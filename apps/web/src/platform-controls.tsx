@@ -7,6 +7,8 @@ import type {List,Plan} from './page-tools';
 import {PaginatedList,Pagination} from './pagination';
 import {api} from './state';
 import {dateText,Empty,ErrorState,FormDialog,GymMark,Loading,money,Panel,Status,Table,useData} from './ui';
+import {AccountSetupForm,ResetMobileSignIn} from './account-setup';
+import type {LoginSetupResult} from './account-setup';
 
 const statusValues = ['active','trial','inactive','suspended','archived'];
 const tenantPath = (id:string) => '/platform/tenants/'+encodeURIComponent(id);
@@ -213,21 +215,27 @@ export function TenantBranches({tenant,admin}: {tenant:PlatformTenant;admin:bool
   </section>;
 }
 
+type OwnerAccount = {id:string;name:string;username:string;must_change_password:boolean;phone?:string|null;phone_setup_available:boolean};
+
 export function TenantOwners({tenant}: {tenant:PlatformTenant}) {
   const endpoint = tenantPath(tenant.id)+'/owners';
   const [adding,setAdding] = useState(false);
-  const data = useData<{id:string;name:string;username:string;must_change_password:boolean}[]>(endpoint);
+  const [setup,setSetup] = useState<OwnerAccount>();
+  const data = useData<OwnerAccount[]>(endpoint);
   return <section className="tenant-section" aria-label="Gym owners">
     <div className="tenant-tab-heading"><span>Gym owners</span><button className="button primary" onClick={() => setAdding(true)}><Plus size={16}/>Add owner</button></div>
     {data.isLoading && <Loading/>}{data.error && <ErrorState error={data.error}/>}
-    {data.data?.length ? <Table label="Gym owners" headers={['Name','Username','Access']}>
+    {data.data?.length ? <Table label="Gym owners" headers={['Name','Username','Access','Sign-in']}>
       {data.data.map(row => <tr key={row.id}><td>{row.name}</td><td>{row.username}</td>
-        <td><Status>{row.must_change_password ? 'Password change required' : 'Owner'}</Status></td></tr>)}</Table> :
+        <td><Status>{row.must_change_password ? 'Password change required' : 'Owner'}</Status></td>
+        <td>{row.phone_setup_available && <button className="button secondary small" onClick={() => setSetup(row)}>Set up mobile sign-in</button>}</td>
+      </tr>)}</Table> :
       data.data && <Empty title="No owners found"/>}
-    {adding && <FormDialog title="Add gym owner" onClose={() => setAdding(false)} submit="Create owner account" fields={[
-      {name:'name',label:'Owner name'},{name:'username',label:'Username'},
-      {name:'password',type:'password',label:'Temporary password',hint:'The owner must replace this password at sign-in.'},
-    ]} onSave={values => api.post(endpoint,values)}/>}
+    {adding && <AccountSetupForm title="Add gym owner" onClose={() => setAdding(false)} submit="Create owner account" fields={[
+      {name:'name',label:'Owner name'},{name:'phone',label:'Mobile number',type:'tel'},
+    ]} onSave={values => api.post<LoginSetupResult>(endpoint,values)}/>}
+    {setup && <ResetMobileSignIn endpoint={endpoint+'/'+encodeURIComponent(setup.id)+'/phone-setup'}
+      phone={setup.phone} close={() => setSetup(undefined)}/>}
   </section>;
 }
 

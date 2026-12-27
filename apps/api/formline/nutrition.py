@@ -1,5 +1,6 @@
 from calendar import monthrange
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ from pydantic import Field, model_validator
 
 from .auth import Current
 from .domain import ACTIVE_MEMBER, Identifier, Input, Label, audit, deny, local_today, missing, stamp
+from .food_reference import food_record
 from .in_app import member_accounts, notify
 from .operations import assignment_candidates
 from .store import Conflict
@@ -21,8 +23,27 @@ CYCLE_DAYS = {"daily": 1, "weekly": 7, "monthly": 31}
 
 
 class Food(Input):
-    name: Label
+    name: str = Field(default="", max_length=700)
     portion: str = Field(default="", max_length=80)
+    fdc_id: int | None = Field(default=None, gt=0)
+    grams: float | None = Field(default=None, ge=0.1, le=10000, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def verify_portion(self):
+        if self.fdc_id is None and self.grams is None and self.name:
+            return self
+        if self.fdc_id is None or self.grams is None:
+            raise ValueError("Choose a food from the reference list and enter its weight")
+        record = food_record(self.fdc_id)
+        if record is None:
+            raise ValueError("Food is unavailable in the USDA reference")
+        self.name = record[0]
+        self.portion = "1 kg" if self.grams == 1000 else f"{self.grams:g} g"
+        return self
+
+
+MEAL_NUTRIENTS = {"calories": ("1008", "2047", "2048"), "protein_g": ("1003",),
+                  "carbs_g": ("1005",), "fat_g": ("1004",)}
 
 
 class Meal(Input):
@@ -30,11 +51,25 @@ class Meal(Input):
     slot: MealSlot
     title: Label
     foods: list[Food] = Field(min_length=1, max_length=16)
-    calories: int | None = Field(default=None, ge=0, le=10000)
-    protein_g: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
-    carbs_g: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
-    fat_g: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
+    calories: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    protein_g: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    carbs_g: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    fat_g: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     notes: str = Field(default="", max_length=400)
+
+    @model_validator(mode="after")
+    def calculate_totals(self):
+        if not any(food.fdc_id is not None for food in self.foods):
+            return self
+        sources = [(food_record(food.fdc_id)[2], food.grams) for food in self.foods if food.fdc_id is not None]
+        for field, alternatives in MEAL_NUTRIENTS.items():
+            values = []
+            for amounts, grams in sources:
+                value = next((amounts[key] for key in alternatives if key in amounts), None)
+                if isinstance(value, (float, int)):
+                    values.append(Decimal(str(value)) * Decimal(str(grams)) / 100)
+            setattr(self, field, float(sum(values)) if len(values) == len(self.foods) else None)
+        return self
 
 
 class NutritionTemplateInput(Input):

@@ -4,12 +4,17 @@ import type {Identity} from '@formline/shared-types';
 import {api} from './state';
 import {dateText,Empty,ErrorState,FormDialog,PageHeader,Panel,Status,Table,useData} from './ui';
 import {options,useAction} from './page-tools';
+import {AccountSetupForm,ResetMobileSignIn} from './account-setup';
+import type {LoginSetupResult} from './account-setup';
+
+type StaffAccount = {id:string;name:string;username:string;role:string;phone?:string|null;phone_setup_available:boolean};
 
 export function SettingsPage({identity}: {identity:Identity}) {
   const [form,setForm] = useState('');
+  const [staffSetup,setStaffSetup] = useState<StaffAccount>();
   const admin = identity.permissions.includes('manage_roles');
   const branches = useData<{id:string;name:string}[]>(identity.tenant ? '/branches' : null);
-  const staff = useData<{id:string;name:string;username:string;role:string}[]>(admin ? '/staff' : null);
+  const staff = useData<StaffAccount[]>(admin ? '/staff' : null);
   const sessions = useData<{id:string;created_at:string;expires_at:string;revoked:boolean}[]>('/auth/sessions');
   const roles = useData<{defaults:Record<string,string[]>;custom:{id:string;name:string}[]}>(admin ? '/roles' : null);
   const action = useAction();
@@ -28,18 +33,22 @@ export function SettingsPage({identity}: {identity:Identity}) {
       {branches.data?.map(row => <div className="feature-row" key={row.id}><Building2 size={17}/><strong>{row.name}</strong></div>)}</Panel>}
     {admin && <Panel title="Staff accounts" action={<button className="button secondary small" onClick={() => setForm('staff')}><UsersRound size={16}/>Add staff</button>}>
       {staff.error && <ErrorState error={staff.error}/>}
-      {staff.data?.length ? <Table headers={['Name','Username','Role']}>{staff.data.map(row => <tr key={row.id}><td><strong>{row.name}</strong></td>
-        <td>{row.username}</td><td className="capitalize">{row.role.replaceAll('_',' ')}</td></tr>)}</Table> : staff.data && <Empty title="No staff accounts"/>}</Panel>}
+      {staff.data?.length ? <Table headers={['Name','Username','Role','Sign-in']}>{staff.data.map(row => <tr key={row.id}><td><strong>{row.name}</strong></td>
+        <td>{row.username}</td><td className="capitalize">{row.role.replaceAll('_',' ')}</td>
+        <td>{row.phone_setup_available && <button className="button secondary small" onClick={() => setStaffSetup(row)}>Set up mobile sign-in</button>}</td>
+      </tr>)}</Table> : staff.data && <Empty title="No staff accounts"/>}</Panel>}
     {form === 'password' && <FormDialog title="Change password" onClose={() => setForm('')} fields={[
       {name:'current',label:'Current password',type:'password',minLength:1},{name:'password',label:'New password',type:'password',hint:'Use 14 or more characters.'},
     ]} onSave={values => api.post('/auth/password',values)}/>}
     {form === 'branch' && <FormDialog title="Add branch" onClose={() => setForm('')} fields={[{name:'name',label:'Branch name'}]} onSave={values => api.post('/branches',values)}/>}
-    {form === 'staff' && <FormDialog title="Add staff account" onClose={() => setForm('')} fields={[
-      {name:'name',label:'Full name'},{name:'username',label:'Username'},{name:'password',label:'Temporary password',type:'password'},
+    {form === 'staff' && <AccountSetupForm title="Add staff account" onClose={() => setForm('')} fields={[
+      {name:'name',label:'Full name'},{name:'phone',label:'Mobile number',type:'tel'},
       {name:'role',label:'Role',options:[...Object.keys(roles.data?.defaults ?? {}).filter(name => !['owner','customer','trial_member','family_member','corporate_member'].includes(name))
         .map(name => ({value:name,label:name.replaceAll('_',' ')})),...options(roles.data?.custom)]},
       {name:'branch_id',label:'Restricted branch',optional:true,options:options(branches.data)},
-    ]} onSave={({branch_id,...values}) => api.post('/staff',{...values,branch_ids:branch_id ? [branch_id] : []})}/>}
+    ]} onSave={({branch_id,...values}) => api.post<LoginSetupResult>('/staff',{...values,branch_ids:branch_id ? [branch_id] : []})}/>}
+    {staffSetup && <ResetMobileSignIn endpoint={'/staff/'+encodeURIComponent(staffSetup.id)+'/phone-setup'}
+      phone={staffSetup.phone} close={() => setStaffSetup(undefined)}/>}
   </>;
 }
 

@@ -22,7 +22,7 @@ SCOPED_COLLECTIONS = (
     "workout_plans", "workout_sessions", "workout_logs", "workout_templates", "workout_programs", "workout_checklists", "trainers", "trainer_sessions",
     "nutrition_templates", "nutrition_assignments", "nutrition_logs",
     "classes", "class_bookings", "payments", "payment_orders", "invoices", "refunds", "expenses",
-    "payroll", "inventory_products", "stock_movements", "suppliers", "equipment",
+    "payroll", "inventory_products", "stock_movements", "suppliers", "equipment", "equipment_assignments",
     "maintenance_records", "lockers", "leads", "notifications", "notification_templates",
     "consent_records", "audit_logs", "refresh_sessions", "webhook_events", "background_jobs",
     "usage_metrics", "tenant_settings", "tenant_assets", "wellness_logs", "staff_shifts",
@@ -49,6 +49,11 @@ class Store:
                     PRIMARY KEY (collection, tenant, id)
                 )
             """)
+            self.sql.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS users_login_phone ON documents
+                (tenant, json_extract(payload, '$.login_phone'))
+                WHERE collection='users' AND json_extract(payload, '$.login_phone') IS NOT NULL
+            """)
         else:
             self.client = AsyncMongoClient(url, serverSelectionTimeoutMS=5000, tz_aware=True)
             self.db = self.client[database]
@@ -74,6 +79,8 @@ class Store:
                      "nutrition_logs", "payments"):
             await self.db[name].create_index([("tenant_id", ASCENDING), ("member_id", ASCENDING), ("created_at", ASCENDING)])
         await self.db.refresh_sessions.create_index("purge_at", expireAfterSeconds=0)
+        await self.db.users.create_index([("tenant_id", ASCENDING), ("login_phone", ASCENDING)], unique=True,
+                                         partialFilterExpression={"login_phone": {"$type": "string"}})
 
     async def ready(self):
         if self.client is not None:

@@ -5,21 +5,24 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
-from .auth import Current, create_user
+from .auth import Current, create_phone_user, create_user, reset_phone_user
 from .cache import invalidate_catalogue
-from .domain import (DEPENDENCIES, FEATURES, OWNER, ROLE_PERMISSIONS, GymPlan, Identifier, Label, Input, OverrideInput, PlanUpdate, PlatformPlan,
-                     RoleInput, StaffInput, SubscriptionInput, TenantInput, TenantUpdate, audit,
+from .domain import (DEPENDENCIES, FEATURES, OWNER, ROLE_PERMISSIONS, AccountInput, GymPlan, Identifier, Label, Input,
+                     OverrideInput, PhoneSetupInput, PlanUpdate, PlatformPlan, RoleInput, StaffInput, SubscriptionInput,
+                     TenantInput, TenantUpdate, audit,
                      local_today, missing, resolve_modules, stamp, subscription_available, tenant_logo_url)
 from .fitness_zone import SLUG as FITNESS_ZONE, install_flyer_plans
 from .operations import create_membership_plan, member_update, public_plan, update_membership_plan
 from .store import PLATFORM, Conflict, Store
 
 router = APIRouter(tags=["Workspace configuration"])
+RESTRICTED_STAFF_ROLES = {"owner", "superadmin", "platform_support", "platform_finance", "customer",
+                          "trial_member", "family_member", "corporate_member"}
 
 
 async def default_plans(store: Store):
     defaults = [
-        ("starter", "Starter", 249900, 250, 1, ["members", "memberships", "attendance", "qr", "notifications", "classes"]),
+        ("starter", "Starter", 249900, 250, 1, ["members", "memberships", "attendance", "qr", "notifications", "classes", "equipment"]),
         ("professional", "Professional", 499900, 2000, 5, list(FEATURES)),
         ("business", "Business", 999900, 10000, 20, list(FEATURES)),
         ("enterprise", "Enterprise", 2499900, 100000, 100, list(FEATURES)),
@@ -28,17 +31,20 @@ async def default_plans(store: Store):
         row = await store.ensure("platform_plans", PLATFORM, key, {
             "name": name, "price_minor": price, "member_limit": members, "branch_limit": branches,
             "features": features, "retired": False, "created_at": stamp(), "nutrition_catalogue_migrated": True,
+            "equipment_catalogue_migrated": True,
         })
-        if not row.get("nutrition_catalogue_migrated"):
-            def enable_nutrition(old):
-                if old.get("nutrition_catalogue_migrated"):
-                    return old
+        needs_equipment = key == "starter" and not row.get("equipment_catalogue_migrated")
+        if needs_equipment or not row.get("nutrition_catalogue_migrated"):
+            def update_default_features(old):
                 enabled = list(old["features"])
-                if "nutrition" not in enabled and {"workouts", "wellness"}.intersection(enabled):
+                if not old.get("nutrition_catalogue_migrated") and "nutrition" not in enabled and {"workouts", "wellness"}.intersection(enabled):
                     enabled.append("nutrition")
-                return {**old, "features": enabled, "nutrition_catalogue_migrated": True}
+                if needs_equipment and not old.get("equipment_catalogue_migrated") and "equipment" not in enabled:
+                    enabled.append("equipment")
+                return {**old, "features": enabled, "nutrition_catalogue_migrated": True,
+                        "equipment_catalogue_migrated": True}
 
-            await store.change("platform_plans", PLATFORM, key, enable_nutrition)
+            await store.change("platform_plans", PLATFORM, key, update_default_features)
 
 
 async def provision(store: Store, payload: TenantInput, *, demo=False):
@@ -46,7 +52,7 @@ async def provision(store: Store, payload: TenantInput, *, demo=False):
     if not plan or plan["retired"] or plan.get("workspace_id") not in {None, payload.slug}:
         missing("Subscription plan is unavailable")
     tenant = await store.add("tenants", PLATFORM, {
-        **payload.model_dump(exclude={"owner_password", "owner_username", "owner_name", "branch_name", "plan_id"}),
+        **payload.model_dump(exclude={"owner_password", "owner_username", "owner_name", "owner_phone", "branch_name", "plan_id"}),
         "status": "provisioning", "created_at": stamp(),
     }, payload.slug)
     await store.ensure("branches", payload.slug, "main", {
@@ -55,11 +61,16 @@ async def provision(store: Store, payload: TenantInput, *, demo=False):
     await store.ensure("tenant_subscriptions", payload.slug, "current", {
         "plan_id": payload.plan_id, "expires_on": None, "grace_days": 0, "created_at": stamp(),
     })
-    await create_user(store, payload.slug, payload.owner_username, ("12345" if demo else payload.owner_password),
-                      payload.owner_name, "owner", must_change=not demo, demo=demo)
+    setup = None
+    if payload.owner_phone:
+        _, setup = await create_phone_user(store, payload.slug, payload.owner_phone, payload.owner_name, "owner")
+    else:
+        await create_user(store, payload.slug, payload.owner_username, ("12345" if demo else payload.owner_password),
+                          payload.owner_name, "owner", must_change=not demo, demo=demo)
     if payload.slug == FITNESS_ZONE:
         await install_flyer_plans(store)
-    return await store.change("tenants", PLATFORM, tenant["id"], lambda current: {**current, "status": "active"})
+    tenant = await store.change("tenants", PLATFORM, tenant["id"], lambda current: {**current, "status": "active"})
+    return tenant, setup
 
 
 def read_platform(actor: Current):
@@ -147,9 +158,9 @@ async def tenants(actor: Current):
 @router.post("/platform/tenants", status_code=201)
 async def new_tenant(payload: TenantInput, actor: Current):
     actor.require("platform")
-    result = await provision(actor.store, payload)
+    result, setup = await provision(actor.store, payload)
     await audit(actor.store, result["id"], actor.user["id"], "tenant.created", result["id"], actor_workspace=actor.tenant_id)
-    return platform_identity(result)
+    return platform_identity(result) | ({"login_setup": setup} if setup else {})
 
 
 @router.get("/platform/tenants/{tenant_id}")
@@ -321,10 +332,8 @@ async def tenant_member_access(tenant_id: Identifier, key: Identifier, payload: 
     return {"id": row["id"], "status": row["status"], "version": row["version"]}
 
 
-class WorkspaceOwner(Input):
+class WorkspaceOwner(AccountInput):
     name: Label
-    username: Identifier
-    password: str = Field(min_length=14, max_length=256)
 
 
 @router.get("/platform/tenants/{tenant_id}/owners")
@@ -332,7 +341,8 @@ async def tenant_owners(tenant_id: Identifier, actor: Current):
     actor.require("platform")
     await platform_tenant(actor, tenant_id)
     rows = await actor.store.find("users", tenant_id, role="owner")
-    return [{field: row[field] for field in ("id", "name", "username", "must_change_password")} for row in rows]
+    return [{field: row[field] for field in ("id", "name", "username", "must_change_password")} |
+            {"phone": row.get("login_phone"), "phone_setup_available": not row["demo"]} for row in rows]
 
 
 @router.post("/platform/tenants/{tenant_id}/owners", status_code=201)
@@ -341,9 +351,26 @@ async def add_tenant_owner(tenant_id: Identifier, payload: WorkspaceOwner, actor
     tenant = await platform_tenant(actor, tenant_id)
     if tenant["status"] == "provisioning":
         raise Conflict("Workspace provisioning is incomplete")
-    user = await create_user(actor.store, tenant_id, payload.username, payload.password, payload.name, "owner", must_change=True)
+    setup = None
+    if payload.phone:
+        user, setup = await create_phone_user(actor.store, tenant_id, payload.phone, payload.name, "owner")
+    else:
+        user = await create_user(actor.store, tenant_id, payload.username, payload.password, payload.name, "owner", must_change=True)
     await audit(actor.store, tenant_id, actor.user["id"], "tenant.owner_added", user["id"], actor_workspace=actor.tenant_id)
-    return {field: user[field] for field in ("id", "name", "username", "must_change_password")}
+    return {field: user[field] for field in ("id", "name", "username", "must_change_password")} | ({"login_setup": setup} if setup else {})
+
+
+@router.post("/platform/tenants/{tenant_id}/owners/{user_id}/phone-setup")
+async def owner_phone_setup(tenant_id: Identifier, user_id: Identifier, payload: PhoneSetupInput, actor: Current):
+    actor.require("platform")
+    await platform_tenant(actor, tenant_id)
+    user = await actor.store.get("users", tenant_id, user_id)
+    if not user or user["role"] != "owner":
+        missing("Owner account is unavailable")
+    setup = await reset_phone_user(actor.store, user, payload.phone)
+    await audit(actor.store, tenant_id, actor.user["id"], "tenant.owner_phone_setup_issued", user_id,
+                actor_workspace=actor.tenant_id)
+    return {"login_setup": setup}
 
 
 @router.post("/platform/tenants/{tenant_id}/membership-plans", status_code=201)
@@ -447,22 +474,38 @@ async def role_add(payload: RoleInput, actor: Current):
 @router.get("/staff")
 async def staff_list(actor: Current):
     actor.require("manage_roles")
-    return [{k: row[k] for k in ("id", "name", "username", "role", "branch_ids")}
+    return [{k: row[k] for k in ("id", "name", "username", "role", "branch_ids")} |
+            {"phone": row.get("login_phone"),
+             "phone_setup_available": not row["demo"] and row["role"] not in RESTRICTED_STAFF_ROLES}
             for row in await actor.store.find("users", actor.tenant_id) if row["member_id"] is None]
 
 
 @router.post("/staff", status_code=201)
 async def staff_add(payload: StaffInput, actor: Current):
     actor.require("manage_roles")
-    restricted = {"owner", "superadmin", "platform_support", "platform_finance", "customer",
-                  "trial_member", "family_member", "corporate_member"}
-    if payload.role in restricted or (payload.role not in ROLE_PERMISSIONS and
-                                       not await actor.store.get("roles", actor.tenant_id, payload.role)):
+    if payload.role in RESTRICTED_STAFF_ROLES or (payload.role not in ROLE_PERMISSIONS and
+                                                 not await actor.store.get("roles", actor.tenant_id, payload.role)):
         raise HTTPException(422, "Invalid staff role")
     for key in payload.branch_ids:
         if not await actor.store.get("branches", actor.tenant_id, key):
             missing("Branch is unavailable")
-    user = await create_user(actor.store, actor.tenant_id, payload.username, payload.password, payload.name,
-                             payload.role, branches=payload.branch_ids, must_change=True)
-    return {k: user[k] for k in ("id", "name", "username", "role", "branch_ids")}
+    setup = None
+    if payload.phone:
+        user, setup = await create_phone_user(actor.store, actor.tenant_id, payload.phone, payload.name,
+                                             payload.role, branches=payload.branch_ids)
+    else:
+        user = await create_user(actor.store, actor.tenant_id, payload.username, payload.password, payload.name,
+                                 payload.role, branches=payload.branch_ids, must_change=True)
+    return {k: user[k] for k in ("id", "name", "username", "role", "branch_ids")} | ({"login_setup": setup} if setup else {})
+
+
+@router.post("/staff/{user_id}/phone-setup")
+async def staff_phone_setup(user_id: Identifier, payload: PhoneSetupInput, actor: Current):
+    actor.require("manage_roles")
+    user = await actor.store.get("users", actor.tenant_id, user_id)
+    if not user or user["member_id"] is not None or user["role"] in RESTRICTED_STAFF_ROLES:
+        missing("Staff account is unavailable")
+    setup = await reset_phone_user(actor.store, user, payload.phone)
+    await audit(actor.store, actor.tenant_id, actor.user["id"], "staff.phone_setup_issued", user_id)
+    return {"login_setup": setup}
 

@@ -9,6 +9,7 @@ from .cache import cache_catalogue, read_catalogue
 from .in_app import available_notices
 from .domain import (ROLE_PERMISSIONS, Identifier, Input, Label, MemberInput, Money, audit, deny, entitlements,
                      local_today, missing, now, parse_time, stamp, tenant_logo_url)
+from .equipment_catalogue import CATALOGUE
 from .operations import ACTIVE_MEMBER, assign_membership, branch_exists, membership_records, new_member, sessions_for
 from .store import PLATFORM, Conflict
 
@@ -37,6 +38,15 @@ class Asset(Input):
     status: Literal["operational", "service", "retired"] = "operational"
     due_on: date | None = None
     notes: str = Field(default="", max_length=500)
+    catalogue_id: Identifier | None = None
+    instructions: str = Field(default="", max_length=4000)
+
+    @field_validator("catalogue_id")
+    @classmethod
+    def known_guide(cls, value):
+        if value is not None and value not in CATALOGUE:
+            raise ValueError("Choose an equipment guide from the catalogue")
+        return value
 
 
 class Lead(Input):
@@ -161,7 +171,8 @@ async def asset_update(key: str, payload: Asset, actor: Current):
 
     def update(row):
         actor.branch(row["branch_id"])
-        return {**row, **payload.model_dump(mode="json")}
+        keep = {field for field in ("catalogue_id", "instructions") if field not in payload.model_fields_set}
+        return {**row, **payload.model_dump(mode="json", exclude=keep)}
 
     row = await actor.store.change("equipment", actor.tenant_id, key, update)
     if not row:

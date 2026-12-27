@@ -1,13 +1,14 @@
 import {useState} from 'react';
 import {Timer} from 'lucide-react';
 import type {Identity,FitnessClass} from '@formline/shared-types';
+import {classNames} from '@formline/shared-types/form-options';
 import {checkoutRequestId} from '@formline/api-client';
 import {MemberMultiPicker} from './member-multi-picker';
 import type {Candidate} from './member-multi-picker';
 import {useAction} from './page-tools';
 import type {Branch} from './page-tools';
 import {api,useApp} from './state';
-import {Dialog,Status} from './ui';
+import {Dialog,Status,useData} from './ui';
 
 export function ScheduleClass({identity,branches,close}: {identity:Identity;branches:Branch[];close:()=>void}) {
   const [branch,setBranch] = useState(branches[0]?.id ?? '');
@@ -17,6 +18,8 @@ export function ScheduleClass({identity,branches,close}: {identity:Identity;bran
   const [requestId] = useState(checkoutRequestId);
   const action = useAction();
   const notices = identity.features.includes('notifications');
+  const trainers = useData<{id:string;name:string}[]>(identity.permissions.includes('trainers') && identity.features.includes('trainers') ? '/trainers' : null);
+  const instructorNames = [...new Set([identity.user.name,...(trainers.data ?? []).map(row => row.name)])];
   return <Dialog title="Schedule group class" onClose={close}><form className="dialog-form" onSubmit={async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -35,8 +38,10 @@ export function ScheduleClass({identity,branches,close}: {identity:Identity;bran
     if (saved) close();
   }}>
     <div className="form-grid">
-      <label>Class name<input name="title" required maxLength={120}/></label>
-      <label>Instructor<input name="instructor" required maxLength={120}/></label>
+      <label>Class name<input name="title" required maxLength={120} list="group-class-types"/></label>
+      <datalist id="group-class-types">{classNames.map(name => <option key={name} value={name}/>)}</datalist>
+      <label>Instructor<input name="instructor" required maxLength={120} list="class-instructors"/></label>
+      <datalist id="class-instructors">{instructorNames.map(name => <option key={name} value={name}/>)}</datalist>
       <label>Branch<select value={branch} required onChange={event => {setBranch(event.target.value);setSelection([]);}}>
         <option value="">Choose a branch</option>{branches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>

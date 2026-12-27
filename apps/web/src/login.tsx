@@ -16,10 +16,11 @@ import {Brand, ErrorState, FormDialog, money, useData} from './ui';
 import {BackendStatus} from './backend-status';
 
 const schema = z.object({
-  username: z.string().trim().min(1, 'Enter your username or email'),
+  username: z.string().trim().min(1, 'Enter your mobile number, username or email'),
   password: z.string().min(1, 'Enter your password'),
   tenant: z.string().trim().refine(code => !code || workspaceCodePattern.test(code), 'Enter a valid workspace code'),
   remember: z.boolean(),
+  setup_code: z.string().trim().max(80).optional(),
 });
 
 const demos = [
@@ -34,6 +35,7 @@ function SignInForm({code, name, navigate}: {code?: string; name?: string; navig
   const [error, setError] = useState<unknown>(null);
   const [show, setShow] = useState(false);
   const [workspace, setWorkspace] = useState(false);
+  const [showSetup, setShowSetup] = useState(false);
   const [pending, setPending] = useState(false);
   const session = useApp(state => state.session);
   const client = useQueryClient();
@@ -69,9 +71,9 @@ function SignInForm({code, name, navigate}: {code?: string; name?: string; navig
     {code && <a className="entry-workspace-label" href="/"><Building2 size={15} aria-hidden="true"/>{code}<span>Change</span></a>}
     {session && <a className="entry-text-link" href="/">Return to my workspace<ArrowRight size={14}/></a>}
     <form onSubmit={handleSubmit(values => signIn(values, business.code))}>
-      <label htmlFor="login-username">Username or email
+      <label htmlFor="login-username">Mobile number, username or email
         <span className="entry-field"><Mail size={17} aria-hidden="true"/>
-          <input id="login-username" autoComplete="username" placeholder="Enter your username or email"
+          <input id="login-username" autoComplete="username" placeholder="Enter your mobile number, username or email"
             aria-invalid={!!errors.username} aria-describedby={errors.username ? 'login-username-error' : undefined} {...register('username')}/>
         </span>
         {errors.username && <small id="login-username-error" role="alert">{errors.username.message}</small>}
@@ -94,6 +96,13 @@ function SignInForm({code, name, navigate}: {code?: string; name?: string; navig
           {workspace ? 'Hide workspace code' : 'Use workspace code'}
         </button>}
       </div>
+      <button type="button" className="entry-text-link" aria-expanded={showSetup} onClick={() => setShowSetup(!showSetup)}>
+        {showSetup ? 'Hide setup code' : 'Use a setup code'}
+      </button>
+      {showSetup && <label htmlFor="login-setup-code">Setup code
+        <input id="login-setup-code" autoComplete="one-time-code" maxLength={80} required
+          {...register('setup_code',{shouldUnregister:true})}/>
+      </label>}
       {code && <input type="hidden" {...register('tenant')}/>}
       {!code && workspace && <label htmlFor="login-workspace">Workspace code
         <input id="login-workspace" placeholder={business.code} autoCapitalize="none" autoCorrect="off"

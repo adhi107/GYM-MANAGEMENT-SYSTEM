@@ -1,9 +1,10 @@
 from datetime import UTC, date, datetime, timedelta
+import re
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .store import PLATFORM, Store
 
@@ -125,11 +126,43 @@ Money = Annotated[int, Field(ge=0, le=1_000_000_000_000, strict=True)]
 PositiveMoney = Annotated[int, Field(gt=0, le=1_000_000_000_000, strict=True)]
 
 
+def mobile_number(value: str) -> str:
+    number = re.sub(r"[ ().-]", "", value)
+    if re.fullmatch(r"(?:0|91)?[6-9][0-9]{9}", number):
+        number = "+91" + number[-10:]
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", number):
+        raise ValueError("Enter an Indian mobile number or include the international country code")
+    if number.startswith("+91") and not re.fullmatch(r"\+91[6-9][0-9]{9}", number):
+        raise ValueError("Enter a valid Indian mobile number")
+    return number
+
+
+MobileNumber = Annotated[str, Field(max_length=30), AfterValidator(mobile_number)]
+TemporaryPassword = Annotated[str, Field(min_length=14, max_length=256)]
+
+
+class AccountInput(Input):
+    phone: MobileNumber | None = None
+    username: Identifier | None = None
+    password: TemporaryPassword | None = None
+
+    @model_validator(mode="after")
+    def sign_in_method(self):
+        if self.phone and (self.username or self.password) or not self.phone and not (self.username and self.password):
+            raise ValueError("Provide a mobile number or a username with a temporary password")
+        return self
+
+
+class PhoneSetupInput(Input):
+    phone: MobileNumber
+
+
 class Credentials(Input):
     username: Annotated[str, Field(min_length=1, max_length=160)]
     password: Annotated[str, Field(min_length=1, max_length=256)]
     tenant: Identifier | None = None
     remember: bool = True
+    setup_code: str | None = Field(default=None, max_length=80)
 
 
 class Password(Input):
@@ -140,15 +173,21 @@ class Password(Input):
 class TenantInput(Input):
     name: Label
     slug: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=48)]
-    owner_username: Identifier
+    owner_phone: MobileNumber | None = None
+    owner_username: Identifier | None = None
     owner_name: Label
-    owner_password: Annotated[str, Field(min_length=14, max_length=256)]
+    owner_password: TemporaryPassword | None = None
     plan_id: Identifier = "professional"
     branch_name: Label = "Main branch"
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] = "INR"
     timezone: Label = "Asia/Kolkata"
     language: Annotated[str, Field(pattern=r"^[a-z]{2}(?:-[A-Z]{2})?$")] = "en"
     accent: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#c7f861"
+
+    @model_validator(mode="after")
+    def owner_sign_in_method(self):
+        AccountInput(phone=self.owner_phone, username=self.owner_username, password=self.owner_password)
+        return self
 
     @field_validator("timezone")
     @classmethod
@@ -205,6 +244,7 @@ class MemberInput(Input):
     progress_consent: bool = False
     username: Identifier | None = None
     password: Annotated[str, Field(min_length=14, max_length=256)] | None = None
+    phone_login: bool = False
 
     @field_validator("email")
     @classmethod
@@ -360,10 +400,8 @@ class RoleInput(Input):
     permissions: list[Identifier] = Field(max_length=40)
 
 
-class StaffInput(Input):
+class StaffInput(AccountInput):
     name: Label
-    username: Identifier
-    password: Annotated[str, Field(min_length=14, max_length=256)]
     role: Identifier
     branch_ids: list[Identifier] = Field(default_factory=list, max_length=100)
 

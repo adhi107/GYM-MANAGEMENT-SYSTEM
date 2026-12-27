@@ -17,12 +17,14 @@ import RequestInbox from './RequestInbox';
 import MemberProfile from './MemberProfile';
 import {PaginatedList,Pagination} from './Pagination';
 import WorkoutEditor from './WorkoutEditor';
+import {EquipmentGuides,HealthTools} from './HealthTools';
+import {ExerciseChoices} from './ExerciseChoices';
 
 const light = {background:'#f3f4f0',panel:'#fff',text:'#161914',muted:'#4e564a',border:'#daddd4',accent:'#c7f861'};
 const dark = {background:'#080808',panel:'#141414',text:'#f5f5f3',muted:'#bdbdb8',border:'#303030',accent:'#c7f861'};
 const themeKey = 'formline-color-theme';
 type Palette = typeof dark;
-type Tab = 'Home'|'Workout'|'Nutrition'|'Inbox'|'QR'|'Progress'|'Profile'|'Members'|'Attendance'|'Finance'|'Classes'|'More';
+type Tab = 'Home'|'Workout'|'Nutrition'|'Inbox'|'QR'|'Progress'|'Profile'|'Members'|'Attendance'|'Finance'|'Classes'|'More'|'Nutrition & BMI'|'Equipment';
 type Finance = {collected_minor:number;expenses_minor:number;cash_surplus_minor:number;currency:string;starts_on:string;ends_on:string;
   by_category:{category:string;amount_minor:number}[]};
 type Expense = {id:string;description:string;category:string;amount_minor:number;incurred_on:string};
@@ -30,6 +32,7 @@ const glyphs: Record<Tab, React.ComponentProps<typeof MaterialIcons>['name']> = 
   Home:'home', Workout:'fitness-center', QR:'qr-code-scanner', Progress:'show-chart',
   Profile:'person-outline', Members:'people-outline', Attendance:'schedule',
   Finance:'account-balance-wallet', Classes:'event', More:'more-horiz', Nutrition:'restaurant-menu', Inbox:'notifications-none',
+  'Nutrition & BMI':'monitor-heart', Equipment:'sports-gymnastics',
 };
 type Data = {dashboard?:MemberDashboard|GymDashboard;attendance?:Attendance[];workouts?:Workout[];legacyPlans?:Workout[];
   programs?:WorkoutProgram[];templates?:WorkoutTemplate[];progress?:Measurement[];members?:Member[];finance?:Finance;
@@ -123,6 +126,8 @@ function Mobile() {
   const [feedback,setFeedback] = useState('');
   const [username,setUsername] = useState('');
   const [password,setPassword] = useState('');
+  const [setupCode,setSetupCode] = useState('');
+  const [showSetupCode,setShowSetupCode] = useState(false);
   const [showPassword,setShowPassword] = useState(false);
   const [workspace,setWorkspace] = useState('');
   const [showWorkspace,setShowWorkspace] = useState(false);
@@ -328,7 +333,8 @@ function Mobile() {
     ['Home',...(allowed('members') ? ['Members' as const] : []),...(allowed('attendance') ? ['Attendance' as const] : []),
       ...(allowed('finance') ? ['Finance' as const] : allowed('workouts') ? ['Workout' as const] : []),'More'];
   const moreTabs = ([['Home',true],['Members',allowed('members')],['Attendance',allowed('attendance')],
-    ['Classes',allowed('classes')],['Workout',allowed('workouts')],['Finance',allowed('finance')],['Inbox',allowed('notifications')]] as const)
+    ['Classes',allowed('classes')],['Workout',allowed('workouts')],['Finance',allowed('finance')],['Inbox',allowed('notifications')],
+    ['Nutrition & BMI',true],['Equipment',allowed('equipment')]] as const)
     .filter(([,enabled]) => enabled).map(([item]) => item);
   function goTo(destination:Tab) {
     setMoreOpen(false);setCamera(false);setFeedback('');setTab(destination);
@@ -410,15 +416,21 @@ function Mobile() {
           if (token) await api.refreshSession(token);
           setBioLocked(false);
         })}/>}
-        <Field label="Username or email" colors={colors} value={username} onChange={setUsername}/>
+        <Field label="Mobile number, username or email" colors={colors} value={username} onChange={setUsername}/>
         <Field label="Password" colors={colors} value={password} onChange={setPassword} secure={!showPassword} onToggleSecret={() => setShowPassword(!showPassword)}/>
         <Pressable accessibilityRole="button" accessibilityState={{expanded:showWorkspace}} style={styles.workspaceAction} onPress={() => setShowWorkspace(!showWorkspace)}>
           <Text style={{color:colors.text,fontSize:12,fontWeight:'700'}}>{showWorkspace ? 'Hide workspace code' : 'Use workspace code'}</Text>
         </Pressable>
         {showWorkspace && <Field label="Workspace code" colors={colors} value={workspace} onChange={setWorkspace}/>}
+        <Pressable accessibilityRole="button" accessibilityState={{expanded:showSetupCode}} style={styles.workspaceAction}
+          onPress={() => {setShowSetupCode(!showSetupCode);setSetupCode('');}}>
+          <Text style={{color:colors.text,fontSize:12,fontWeight:'700'}}>{showSetupCode ? 'Hide setup code' : 'Use a setup code'}</Text>
+        </Pressable>
+        {showSetupCode && <Field label="Setup code" colors={colors} value={setupCode} onChange={setSetupCode} secure/>}
         <Button colors={colors} title={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={() => run(async () => {
-          await api.login({username:username.trim(),password,tenant:selectedWorkspace(),remember:true});
-          setPassword('');setShowPassword(false);
+          await api.login({username:username.trim(),password,tenant:selectedWorkspace(),remember:true,
+            setup_code:showSetupCode ? setupCode.trim() : undefined});
+          setPassword('');setShowPassword(false);setSetupCode('');setShowSetupCode(false);
         })}/>
         </View>
       </>}
@@ -442,6 +454,8 @@ function Mobile() {
       </>}
       {session && !session.user.must_change_password && <>
         <Text style={[styles.title,titleStyle,{color:colors.text}]}>{tab === 'Home' ? 'Hello, '+session.user.name.split(' ')[0] : tab === 'QR' ? 'Gym check-in' : tab}</Text>
+        {tab === 'Nutrition & BMI' && <HealthTools colors={colors}/>}
+        {tab === 'Equipment' && (allowed('equipment') || own && session.features.includes('equipment')) && <EquipmentGuides colors={colors} member={!!own}/>}
         {tab === 'Home' && session.user.role === 'owner' && allowed('members') && allowed('memberships') &&
           session.features.includes('public') && <RequestInbox colors={colors} titleFont={titleFont} openMember={setMemberProfile}/>}
         {tab === 'Home' && data.dashboard?.scope === 'gym' && <>
@@ -547,6 +561,7 @@ function Mobile() {
             <Button colors={colors} title="Close workout details" secondary onPress={() => setSelectedRoutine('')}/>
           </View>}
           {(own || trainingMember) && <><Field label="Exercise" value={title} onChange={setTitle} colors={colors}/>
+            <ExerciseChoices value={title} colors={colors} onSelect={setTitle}/>
             <Button colors={colors} title="Log 3 × 10 sets" disabled={busy || !title.trim()} onPress={() => run(async () => {
               await api.post('/workouts',{title,sets:3,reps:10,...(!own ? {member_id:trainingMember} : {})});setTitle('');await load();
             },'Workout recorded')}/></>}
@@ -664,6 +679,9 @@ function Mobile() {
           <Button title={lightMode ? 'Use dark mode' : 'Use light mode'} colors={colors} secondary onPress={toggleTheme}/>
           {allowed('classes') && <Button title="Group classes" colors={colors} secondary onPress={() => setTab('Classes')}/>}
           {own && allowed('nutrition') && <Button title="My nutrition" colors={colors} secondary onPress={() => setTab('Nutrition')}/>}
+          <Button title="Nutrition & BMI" colors={colors} secondary onPress={() => goTo('Nutrition & BMI')}/>
+          {(allowed('equipment') || own && session.features.includes('equipment')) &&
+            <Button title={own ? 'My equipment' : 'Equipment catalogue'} colors={colors} secondary onPress={() => goTo('Equipment')}/>}
           {!own && allowed('workouts') && <Button title="Workout library" colors={colors} secondary onPress={() => setTab('Workout')}/>}
           {session.tenant && session.features.includes('public') && <>
             <Button title={profilePlans ? 'Hide membership plans' : 'View membership plans'} colors={colors} secondary onPress={() => setProfilePlans(!profilePlans)}/>

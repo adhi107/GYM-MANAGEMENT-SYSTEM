@@ -9,6 +9,12 @@ import {changeFilters,choices,options,route,useAction} from './page-tools';
 import type {PageParams} from './page-tools';
 import {PaginatedList} from './pagination';
 import {ActivityLog,PortfolioModules,TenantBranding,TenantBranches,TenantCatalogue,TenantMembers,TenantModules,TenantOwners,TenantUsage} from './platform-controls';
+import {AccountSetupForm} from './account-setup';
+import type {LoginSetupResult} from './account-setup';
+
+const timezones = [...new Set(['Asia/Kolkata','UTC',...(Intl.supportedValuesOf?.('timeZone') ?? [])])].sort();
+const currencyNames = new Intl.DisplayNames(['en'],{type:'currency'});
+const currencies = (Intl.supportedValuesOf?.('currency') ?? ['INR','USD','EUR','GBP']).map(code => ({value:code,label:code+' · '+currencyNames.of(code)}));
 
 type Plan = {id:string;name:string;features:string[];price_minor:number;member_limit:number;branch_limit:number;retired:boolean;workspace_id?:string|null};
 
@@ -106,14 +112,13 @@ export function PlatformPage({view,identity,params}: {view:string;identity:Ident
         {admin && <button className="button secondary small" onClick={() => {
           setPlanEdit(plan);setFeatures(plan.features);
         }}>Edit plan</button>}</article>)}</div>}</PaginatedList> : plans.data && <Empty title="No matching plans"/>}</Panel>}
-    {create && <FormDialog title="Create gym workspace" onClose={() => setCreate(false)} submit="Create gym" fields={[
+    {create && <AccountSetupForm title="Create gym workspace" onClose={() => setCreate(false)} submit="Create gym" fields={[
       {name:'name',label:'Gym name'},{name:'slug',label:'Workspace code',hint:'Lowercase words separated by hyphens.'},
-      {name:'owner_name',label:'Owner full name'},{name:'owner_username',label:'Owner username'},
-      {name:'owner_password',label:'Owner temporary password',type:'password'},
+      {name:'owner_name',label:'Owner full name'},{name:'owner_phone',label:'Owner mobile number',type:'tel'},
       {name:'plan_id',label:'Subscription plan',options:options(plans.data?.filter(plan => !plan.retired && !plan.workspace_id)),initial:'professional'},
-      {name:'branch_name',label:'First branch name',initial:'Main branch'},{name:'timezone',label:'Timezone',initial:'Asia/Kolkata'},
-      {name:'currency',label:'Currency code',initial:'INR'},{name:'accent',label:'Brand accent',type:'color',initial:'#c7f861'},
-    ]} onSave={values => api.post('/platform/tenants',values)}/>}
+      {name:'branch_name',label:'First branch name',initial:'Main branch'},{name:'timezone',label:'Timezone',initial:'Asia/Kolkata',options:choices(timezones)},
+      {name:'currency',label:'Currency code',initial:'INR',options:currencies},{name:'accent',label:'Brand accent',type:'color',initial:'#c7f861'},
+    ]} onSave={values => api.post<LoginSetupResult>('/platform/tenants',values)}/>}
     {selected && !edit && <Dialog title={current?.name || 'Gym workspace'} className="tenant-management-dialog" onClose={() => setSelected('')}>
       <div className="dialog-form">{detail.isLoading && <Loading/>}{detail.error && <ErrorState error={detail.error}/>}
         {current && <><div className="tenant-identity"><GymMark gym={current} size={48}/><div><strong>{current.slug}</strong>

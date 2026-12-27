@@ -1,11 +1,13 @@
 import {useState} from 'react';
 import {ArrowRight, CalendarDays, Check, Copy, Pencil, Plus, Search, UsersRound, Utensils} from 'lucide-react';
 import {checkoutRequestId} from '@formline/api-client';
-import type {Identity, MealSlot, MealStatus, NutritionAssignment, NutritionCadence, NutritionDay, NutritionMeal, NutritionSchedule, NutritionTemplate} from '@formline/shared-types';
+import type {Identity, MealFood, MealSlot, MealStatus, NutritionAssignment, NutritionCadence, NutritionDay, NutritionMeal, NutritionSchedule, NutritionTemplate} from '@formline/shared-types';
 import {BranchFilter, changeFilters, daysBefore, localDate, MemberSelector, route, useAction} from './page-tools';
 import type {PageParams} from './page-tools';
 import {MemberMultiPicker} from './member-multi-picker';
 import type {Candidate} from './member-multi-picker';
+import {FoodPicker} from './health-tools';
+import {portionLabel,validPortion} from '@formline/shared-types/health-tools';
 import {api, downloadTable, useApp} from './state';
 import {dateText, Dialog, DownloadButton, Empty, ErrorState, FormDialog, Loading, PageHeader, Panel, Status, useData} from './ui';
 import {PaginatedList} from './pagination';
@@ -15,12 +17,16 @@ const cadences = Object.keys(cycles) as NutritionCadence[];
 const slots:Record<MealSlot,string> = {breakfast:'Breakfast',morning_snack:'Morning snack',lunch:'Lunch',
   afternoon_snack:'Afternoon snack',dinner:'Dinner',evening_snack:'Evening snack'};
 const mealSlots = Object.keys(slots) as MealSlot[];
-const macros = [['calories','Calories',10000],['protein_g','Protein (g)',1000],
-  ['carbs_g','Carbs (g)',1000],['fat_g','Fat (g)',1000]] as const;
+const macros = [['calories','Calories'],['protein_g','Protein (g)'],['carbs_g','Carbs (g)'],['fat_g','Fat (g)']] as const;
 const statusChoices = [{value:'planned',label:'Planned'},{value:'completed',label:'Completed'},{value:'skipped',label:'Skipped'}];
-type DraftMeal = Omit<NutritionMeal,'foods'> & {foodText:string;key:string};
+type DraftMeal = NutritionMeal & {key:string};
 type AssignmentResult = {assigned:{name:string}[];unavailable:{member_id:string;name:string;reason:string}[]};
 type Change = {row:NutritionAssignment;kind:'edit'|'refresh'|'end'};
+
+function MealFoodItem({food}: {food:MealFood}) {
+  return <li>{food.fdc_id ? <a className="text-link" href={'#'+route('health-tools',{food:food.fdc_id,grams:food.grams})}>
+    {food.name}</a> : food.name}{food.portion && ' · '+food.portion}</li>;
+}
 
 export function Nutrition({identity,params}: {identity:Identity;params:PageParams}) {
   const own = !!identity.user.member_id;
@@ -42,7 +48,8 @@ export function Nutrition({identity,params}: {identity:Identity;params:PageParam
   return <>
     <PageHeader title={own ? 'My nutrition' : 'Nutrition'} caption={own ? 'See your meal plan, prep your groceries, and log meals as you go.' :
       'Create reusable meal plans, schedule them for members, and review adherence.'}
-      actions={!own && tab === 'library' && <button className="button primary" onClick={() => setEditor({})}><Plus size={17}/>Create meal plan</button>}/>
+      actions={<><a className="button secondary" href="#health-tools">Food lookup &amp; BMI</a>
+        {!own && tab === 'library' && <button className="button primary" onClick={() => setEditor({})}><Plus size={17}/>Create meal plan</button>}</>}/>
     {!own && <nav className="module-nav" aria-label="Nutrition views">
       <a className="button secondary" href={'#'+route('nutrition',{tab:'library',member})} aria-current={tab === 'library' ? 'page' : undefined}>Meal plan library</a>
       <a className="button secondary" href={'#'+route('nutrition',{tab:'schedule',member})} aria-current={tab === 'schedule' ? 'page' : undefined}>Member meal plans</a>
@@ -113,7 +120,8 @@ function MealPreview({template,close}: {template:NutritionTemplate;close:()=>voi
       <div className="planning-days">{template.meals.filter(meal => meal.day === day).sort((a,b) => mealSlots.indexOf(a.slot)-mealSlots.indexOf(b.slot))
         .map(meal => <article className="tile meal-entry" key={meal.slot}>
           <div><small>{slots[meal.slot]}</small><h3>{meal.title}</h3></div>
-          <ul className="exercise-log">{meal.foods.map((food,index) => <li key={index}>{food.name}{food.portion && ' · '+food.portion}</li>)}</ul>
+          <ul className="exercise-log">{meal.foods.map((food,index) => <MealFoodItem key={index} food={food}/>)}</ul>
+          <div className="row-actions">{macros.filter(([key]) => meal[key] != null).map(([key,label]) => <Status key={key}>{label} {meal[key]}</Status>)}</div>
           {meal.notes && <p>{meal.notes}</p>}
         </article>)}</div>
     </div>
@@ -125,8 +133,8 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
   const [title,setTitle] = useState(source ? source.title+(copy ? ' copy' : '') : '');
   const [day,setDay] = useState(1);
   const [target,setTarget] = useState(2);
-  const [meals,setMeals] = useState<DraftMeal[]>(() => source?.meals.map(({foods,...row}) => ({...row,key:checkoutRequestId(),
-    foodText:foods.map(food => [food.name,food.portion].filter(Boolean).join(' | ')).join('\n')})) ?? []);
+  const [meals,setMeals] = useState<DraftMeal[]>(() => source?.meals.map(row => ({...row,key:checkoutRequestId()})) ?? []);
+  const [foodPicker,setFoodPicker] = useState<{mealKey:string;replace?:number;query?:string}>();
   const editing = source && !copy;
   const action = useAction();
   const current = meals.filter(row => row.day === day);
@@ -136,20 +144,20 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
   function update(item:DraftMeal,fields:Partial<DraftMeal>) {
     setMeals(rows => rows.map(row => row.key === item.key ? {...row,...fields} : row));
   }
-  return <Dialog title={editing ? 'Edit meal plan' : 'Create meal plan'} onClose={close}>
+  function updateFoods(mealKey:string,change:(foods:DraftMeal['foods'])=>DraftMeal['foods']) {
+    setMeals(rows => rows.map(row => row.key === mealKey ? {...row,foods:change(row.foods),
+      calories:null,protein_g:null,carbs_g:null,fat_g:null} : row));
+  }
+  return <><Dialog title={editing ? 'Edit meal plan' : 'Create meal plan'} onClose={close}>
     <form className="dialog-form" onSubmit={async event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       const saved = await action.run(() => {
-        const payload = {title,focus:form.get('focus'),cadence,notes:form.get('notes'),meals:meals.map(({foodText,key,...row}) => {
-          const foods = foodText.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-            const [name,...portion] = line.split('|');
-            return {name:name.trim(),portion:portion.join('|').trim()};
-          });
-          if (!row.title.trim() || !foods.length || foods.length > 16 || foods.some(food => !food.name || food.name.length > 120 || food.portion.length > 80)) {
-            throw new Error('Day '+row.day+' · '+slots[row.slot]+' needs a meal name and 1 to 16 foods with valid names and portions.');
+        const payload = {title,focus:form.get('focus'),cadence,notes:form.get('notes'),meals:meals.map(({key,...row}) => {
+          if (!row.title.trim() || !row.foods.length || row.foods.some(food => food.fdc_id && !validPortion(food.grams ?? 0))) {
+            throw new Error('Day '+row.day+' · '+slots[row.slot]+' needs a meal name and at least one food with a valid portion.');
           }
-          return {...row,foods};
+          return row;
         })};
         return editing ? api.put('/nutrition/templates/'+source.id,{...payload,version:source.version}) : api.post('/nutrition/templates',payload);
       },'Meal plan saved');
@@ -182,10 +190,25 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
             {mealSlots.filter(slot => slot === item.slot || !current.some(row => row.slot === slot)).map(slot =>
               <option key={slot} value={slot}>{slots[slot]}</option>)}</select></label>
           <label>Meal name<input required maxLength={120} value={item.title} onChange={event => update(item,{title:event.target.value})}/></label>
-          <label className="form-wide">Foods and portions<textarea required rows={3} value={item.foodText} onChange={event => update(item,{foodText:event.target.value})}
-            placeholder="Oats | ½ cup"/><small>One food per line. Use a vertical bar before an optional portion.</small></label>
-          {macros.map(([key,label,max]) => <label key={key}>{label}<input type="number" min={0} max={max} step={key === 'calories' ? 1 : 'any'}
-            value={item[key] ?? ''} onChange={event => update(item,{[key]:event.target.value === '' ? null : event.target.valueAsNumber})}/></label>)}
+          <div className="form-wide meal-foods">
+            <h3>Foods and portions</h3>
+            {item.foods.map((food,index) => <div className="tile meal-food-row" key={index}>
+              <strong>{food.name}</strong>
+              {food.fdc_id ? <label>Portion (g)<input aria-label={'Portion weight for '+food.name} type="number"
+                min="0.1" max="10000" step="any" required value={food.grams ?? ''} onChange={event => {
+                  const grams = event.target.valueAsNumber;
+                  updateFoods(item.key,foods => foods.map((row,position) => position === index ?
+                    {...row,grams:Number.isFinite(grams) ? grams : null,portion:validPortion(grams) ? portionLabel(grams) : ''} : row));
+                }}/></label> : <><small>{food.portion || 'No saved portion'}</small>
+                <button type="button" className="button secondary small" onClick={() => setFoodPicker({mealKey:item.key,replace:index,query:food.name})}>
+                  Match to food list</button></>}
+              <button type="button" className="button secondary small" aria-label={'Remove '+food.name}
+                onClick={() => updateFoods(item.key,foods => foods.filter((_,position) => position !== index))}>Remove</button>
+            </div>)}
+            <button type="button" className="button secondary small" disabled={item.foods.length >= 16}
+              onClick={() => setFoodPicker({mealKey:item.key})}><Plus size={16}/>Choose food</button>
+            <small>Meal nutrition totals use USDA values for the selected foods and portions.</small>
+          </div>
           <label className="form-wide">Meal notes<textarea rows={2} maxLength={400} value={item.notes} onChange={event => update(item,{notes:event.target.value})}/></label>
         </div>
         <button className="button secondary small" type="button" onClick={() => setMeals(rows => rows.filter(row => row.key !== item.key))}>Remove meal</button>
@@ -193,12 +216,16 @@ function MealPlanEditor({source,copy,close}: {source?:NutritionTemplate;copy?:bo
       {!current.length && <p className="quiet">No meals on day {day}. Add a meal or leave the day open.</p>}
       {action.feedback}<div className="dialog-actions">
         <button type="button" className="button secondary" disabled={!nextSlot} onClick={() => {
-          if (nextSlot) setMeals(rows => [...rows,{key:checkoutRequestId(),day,slot:nextSlot,title:'',foodText:'',notes:''}]);
+          if (nextSlot) setMeals(rows => [...rows,{key:checkoutRequestId(),day,slot:nextSlot,title:'',foods:[],notes:''}]);
         }}><Plus size={16}/>Add meal</button>
         <button className="button primary" disabled={action.waiting || !meals.length || hasOutOfRange}>Save meal plan</button>
       </div>
     </form>
-  </Dialog>;
+  </Dialog>{foodPicker && <FoodPicker initialQuery={foodPicker.query} close={() => setFoodPicker(undefined)} onAdd={food => {
+    updateFoods(foodPicker.mealKey,foods => foodPicker.replace === undefined ? [...foods,food] :
+      foods.map((row,index) => index === foodPicker.replace ? food : row));
+    setFoodPicker(undefined);
+  }}/>}</>;
 }
 
 function AssignMeals({template,member,today,close}: {template:NutritionTemplate;member:string|null;today:string;close:()=>void}) {
@@ -292,7 +319,7 @@ function MealSchedule({own,member,today}: {own:boolean;member:string|null;today:
           {plan.meals.map(meal => <article className="tile meal-entry" key={meal.slot}>
             <div className="feature-row"><div><small>{slots[meal.slot]}</small><h3>{meal.title}</h3></div>
               {schedule.data!.tracked && <Status>{meal.tracking?.status ?? 'planned'}</Status>}</div>
-            <ul className="exercise-log">{meal.foods.map((food,index) => <li key={index}>{food.name}{food.portion && ' · '+food.portion}</li>)}</ul>
+            <ul className="exercise-log">{meal.foods.map((food,index) => <MealFoodItem key={index} food={food}/>)}</ul>
             <div className="row-actions">{macros.filter(([key]) => meal[key] != null).map(([key,label]) => <Status key={key}>{label} {meal[key]}</Status>)}</div>
             {meal.notes && <p>{meal.notes}</p>}{meal.tracking?.note && <p className="quiet">Meal log · {meal.tracking.note}</p>}
             {own && pick <= schedule.data!.today && <div className="row-actions">

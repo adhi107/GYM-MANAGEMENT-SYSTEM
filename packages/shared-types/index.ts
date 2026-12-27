@@ -208,7 +208,7 @@ export interface WorkoutSchedule {
 export type NutritionCadence = 'daily'|'weekly'|'monthly';
 export type MealSlot = 'breakfast'|'morning_snack'|'lunch'|'afternoon_snack'|'dinner'|'evening_snack';
 export type MealStatus = 'planned'|'completed'|'skipped';
-export type MealFood = {name:string;portion:string};
+export type MealFood = {name:string;portion:string;fdc_id?:number|null;grams?:number|null};
 export type NutritionMeal = {day:number;slot:MealSlot;title:string;foods:MealFood[];notes:string;
   calories?:number|null;protein_g?:number|null;carbs_g?:number|null;fat_g?:number|null};
 export type NutritionTemplate = {id:string;title:string;cadence:NutritionCadence;focus:string;notes:string;meals:NutritionMeal[];

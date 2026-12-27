@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+from sqlite3 import IntegrityError
 from dataclasses import dataclass
 from datetime import timedelta
 from secrets import token_urlsafe
@@ -12,15 +13,18 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from .domain import (ACTIVE_MEMBER, COACHES, CUSTOMERS, FEATURES, FULL_MEMBER_ACCESS, ROLE_PERMISSIONS,
-                     Credentials, Password, deny, entitlements, missing, now, parse_time, stamp, tenant_logo_url)
+                     Credentials, Password, deny, entitlements, missing, mobile_number, now, parse_time, stamp,
+                     tenant_logo_url)
 from .store import PLATFORM, Conflict, Doc, Store
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 password_hasher = PasswordHasher()
 dummy_hash = password_hasher.hash(token_urlsafe(32))
 COOKIE = "formline_refresh"
+SETUP_PASSWORD = "12345"
 
 
 def digest(value: str) -> str:
@@ -36,13 +40,54 @@ async def check_password(encoded: str, password: str) -> bool:
 
 async def create_user(store: Store, tenant: str, username: str, password: str, name: str,
                       role: str, member_id: str | None = None, branches: list[str] | None = None,
-                      must_change: bool = False, *, key: str | None = None, demo: bool = False, email: str | None = None) -> Doc:
+                      must_change: bool = False, *, key: str | None = None, demo: bool = False,
+                      email: str | None = None, phone_setup: Doc | None = None) -> Doc:
     values = {
         "username": username.casefold(), "name": name, "role": role, "member_id": member_id,
         "branch_ids": branches or [], "password_hash": await run_in_threadpool(password_hasher.hash, password),
         "must_change_password": must_change, "demo": demo, "created_at": stamp(), "email": email,
+        **(phone_setup or {}),
     }
     return await store.add("users", tenant, values, key=key or username.casefold())
+
+
+def phone_setup(phone: str, tenant: str):
+    code = token_urlsafe(24)
+    expires_at = (now() + timedelta(days=1)).isoformat()
+    values = {"username": phone, "login_phone": phone, "credential_revision": uuid4().hex,
+              "login_setup": {"digest": digest(code), "expires_at": expires_at}, "must_change_password": True}
+    return values, {"username": phone, "workspace": tenant, "code": code, "expires_at": expires_at}
+
+
+async def create_phone_user(store: Store, tenant: str, phone: str, name: str, role: str, *,
+                            member_id: str | None = None, branches: list[str] | None = None, email: str | None = None):
+    values, instructions = phone_setup(phone, tenant)
+    try:
+        user = await create_user(store, tenant, phone, SETUP_PASSWORD, name, role, member_id=member_id, branches=branches,
+                                 key=f"member-{member_id}" if member_id else uuid4().hex, email=email, phone_setup=values)
+    except Conflict as error:
+        raise Conflict("A sign-in account already uses this mobile number or member record") from error
+    return user, instructions
+
+
+async def reset_phone_user(store: Store, user: Doc, phone: str):
+    if user["demo"]:
+        deny("Demo sign-in details are managed by the demo configuration")
+    values, instructions = phone_setup(phone, user["tenant_id"])
+    encoded = await run_in_threadpool(password_hasher.hash, SETUP_PASSWORD)
+
+    def apply(current):
+        if current["version"] != user["version"]:
+            raise Conflict("Sign-in details changed. Reload the account and try again.")
+        return {**current, **values, "password_hash": encoded}
+
+    try:
+        updated = await store.change("users", user["tenant_id"], user["id"], apply)
+    except (DuplicateKeyError, IntegrityError) as error:
+        raise Conflict("A sign-in account already uses this mobile number") from error
+    if not updated:
+        missing("Sign-in account is unavailable")
+    return instructions
 
 
 @dataclass
@@ -109,6 +154,8 @@ class Actor:
 
 
 async def context(store: Store, user: Doc, session: Doc) -> Actor:
+    if session.get("credential_revision") != user.get("credential_revision"):
+        raise HTTPException(401, "Session expired")
     organization = None
     available = set()
     if user["tenant_id"] != PLATFORM:
@@ -170,6 +217,8 @@ async def authenticated(request: Request, authorization: Annotated[str | None, H
             or parse_time(session["expires_at"]) <= now() or not user
             or (user["demo"] and not request.app.state.config.demo)):
         raise HTTPException(401, "Session expired")
+    if user.get("login_setup") and request.scope["route"].endpoint not in (me, change_password, logout):
+        deny("Change your temporary password first")
     return await context(store, user, session)
 
 
@@ -234,7 +283,11 @@ async def login(payload: Credentials, request: Request, response: Response):
     native = request.headers.get("x-formline-client") == "native"
     if not native:
         csrf(request)
-    await login_limit(request, payload.username)
+    try:
+        phone = mobile_number(payload.username)
+    except ValueError:
+        phone = None
+    await login_limit(request, phone or payload.username)
     store = request.app.state.store
     username = payload.username.casefold()
     candidates = []
@@ -243,23 +296,44 @@ async def login(payload: Credentials, request: Request, response: Response):
                   if request.app.state.config.demo else [PLATFORM])
     for tenant in workspaces:
         user = await store.get("users", tenant, username)
+        if phone and user is None:
+            matches = await store.find("users", tenant, login_phone=phone)
+            if matches:
+                user = matches[0]
         if user is None and "@" in username:
             matches = await store.find("users", tenant, email=username)
             user = matches[0] if len(matches) == 1 else None
+        if user and user.get("login_phone") and user["login_phone"] != phone:
+            continue
         if user is not None and (request.app.state.config.demo or not user["demo"]):
             candidates.append(user)
     user = candidates[0] if len(candidates) == 1 else None
     valid = await check_password(user["password_hash"] if user else dummy_hash, payload.password)
-    if not user or not valid:
+    setup = user.get("login_setup") if user else None
+    if not user or not valid or (setup and (
+            not payload.setup_code or not setup["digest"] or parse_time(setup["expires_at"]) <= now()
+            or not hmac.compare_digest(setup["digest"], digest(payload.setup_code)))):
         raise HTTPException(401, "Invalid credentials or workspace")
     secret = token_urlsafe(40)
     expiry = now() + (timedelta(days=request.app.state.config.refresh_days) if payload.remember else timedelta(hours=12))
+    if setup:
+        expiry = now() + timedelta(minutes=30)
     revision = await member_access_revision(store, user) if user["role"] in CUSTOMERS else None
-    actor = await context(store, user, {"member_access_revision": revision})
+    revisions = {"member_access_revision": revision, "credential_revision": user.get("credential_revision")}
+    actor = await context(store, user, revisions)
+    if setup:
+        def redeem(current):
+            if (current.get("login_setup") != setup or current.get("credential_revision") != user.get("credential_revision")
+                    or parse_time(setup["expires_at"]) <= now()):
+                raise HTTPException(401, "Invalid credentials or workspace")
+            return {**current, "login_setup": {**setup, "digest": None}}
+
+        if not await store.change("users", user["tenant_id"], user["id"], redeem):
+            raise HTTPException(401, "Invalid credentials or workspace")
     session = await store.add("refresh_sessions", user["tenant_id"], {
         "user_id": user["id"], "digest": digest(secret), "revoked": False, "created_at": stamp(),
         "expires_at": expiry.isoformat(), "purge_at": expiry, "remember": payload.remember,
-        "member_access_revision": revision,
+        **revisions,
     }, uuid4().hex)
     actor.session = session
     return auth_response(request, response, actor, secret, native)
@@ -301,7 +375,8 @@ async def me(actor: Current):
 
 @router.get("/sessions")
 async def sessions(actor: Current):
-    return [{k: s[k] for k in ("id", "created_at", "expires_at", "revoked")}
+    return [{k: s[k] for k in ("id", "created_at", "expires_at")} |
+            {"revoked": s["revoked"] or s.get("credential_revision") != actor.user.get("credential_revision")}
             for s in await actor.store.find("refresh_sessions", actor.tenant_id, user_id=actor.user["id"])]
 
 
@@ -334,7 +409,7 @@ async def change_password(payload: Password, actor: Current):
     def update(user):
         if user["password_hash"] != actor.user["password_hash"]:
             raise Conflict("Password changed concurrently")
-        return {**user, "password_hash": encoded, "must_change_password": False}
+        return {**user, "password_hash": encoded, "must_change_password": False, "login_setup": None}
 
     await actor.store.change("users", actor.tenant_id, actor.user["id"], update)
     for session in await actor.store.find("refresh_sessions", actor.tenant_id, user_id=actor.user["id"]):

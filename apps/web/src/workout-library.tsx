@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {useId,useState} from 'react';
+import {exerciseNames,workoutFocuses,workoutLevels} from '@formline/shared-types/form-options';
 import {ArrowRight, Check, ChevronRight, Copy, Dumbbell, Pencil, Plus, Trash2, UsersRound} from 'lucide-react';
 import {checkoutRequestId} from '@formline/api-client';
 import type {Exercise, Identity, Workout, WorkoutProgram, WorkoutSchedule, WorkoutTemplate} from '@formline/shared-types';
@@ -164,7 +165,7 @@ export function Workouts({identity,params,open}: {identity:Identity;params:PageP
     {edit && <TemplateEditor {...edit} today={today} onClose={() => setEdit(undefined)}/>}
     {editLegacy && <FormDialog title="Edit workout plan" submit="Save workout plan" onClose={() => setEditLegacy(undefined)}
       fields={[
-        {name:'title',label:'Exercise name',initial:editLegacy.title},
+        {name:'title',label:'Exercise name',initial:editLegacy.title,suggestions:exerciseNames},
         {name:'sets',label:'Sets',type:'number',min:1,max:100,initial:editLegacy.sets},
         {name:'reps',label:'Reps',type:'number',min:1,max:500,initial:editLegacy.reps},
         {name:'load_kg',label:'Load (kg)',type:'number',min:0,max:1000,step:'.1',initial:editLegacy.load_kg},
@@ -244,6 +245,7 @@ function TemplateEditor({source,copy,program,today,onClose}: {
     {title:'',focus:'Strength',level:'Beginner',notes:'',cadence:'daily',exercises:[blankExercise]});
   const action = useAction();
   const editing = source && !copy;
+  const inputOptions = useId();
   function update(index:number, fields:Partial<Exercise>) {
     setForm(old => ({...old,exercises:old.exercises.map((row,i) => index === i ? {...row,...fields} : row)}));
   }
@@ -263,9 +265,11 @@ function TemplateEditor({source,copy,program,today,onClose}: {
         <label className="form-wide">{program ? 'Workout name' : 'Template name'}<input required maxLength={120} value={form.title} onChange={e => setForm({...form,title:e.target.value})}/></label>
         {program && <label className="form-wide">End date<input name="ends_on" type="date"
           min={program.starts_on && program.starts_on > today ? program.starts_on : today} defaultValue={program.ends_on ?? ''}/></label>}
-        <label>Focus<input required maxLength={120} value={form.focus} onChange={e => setForm({...form,focus:e.target.value})}/></label>
+        <label>Focus<input required maxLength={120} value={form.focus} list={inputOptions+'-focus'}
+          onChange={e => setForm({...form,focus:e.target.value})}/></label>
+        <datalist id={inputOptions+'-focus'}>{workoutFocuses.map(value => <option key={value} value={value}/>)}</datalist>
         <label>Level<select value={form.level} onChange={e => setForm({...form,level:e.target.value})}>
-          {[...new Set(['Beginner','Intermediate','Advanced','All levels',form.level])].map(value => <option key={value}>{value}</option>)}</select></label>
+          {[...new Set([...workoutLevels,form.level])].map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="form-wide">Schedule<select value={form.cadence} onChange={e => {
           const cadence = e.target.value as Editable['cadence'];
           setForm({...form,cadence,exercises:cadence === 'daily' ? form.exercises.map(row => ({...row,day:1})) : form.exercises});
@@ -273,10 +277,12 @@ function TemplateEditor({source,copy,program,today,onClose}: {
           <small>Day 1 is the member’s start date. Days without exercises are rest days.</small></label>
         <label className="form-wide">Trainer instructions<textarea rows={2} maxLength={400} value={form.notes} onChange={e => setForm({...form,notes:e.target.value})}/></label>
       </div>
+      <datalist id={inputOptions+'-exercises'}>{exerciseNames.map(value => <option key={value} value={value}/>)}</datalist>
       {form.exercises.map((item,index) => <fieldset className="exercise-editor" key={index}>
         <legend>Exercise {index+1}</legend>
         <div className="form-grid">
-          <label className="form-wide">Exercise name<input required maxLength={120} value={item.title} onChange={e => update(index,{title:e.target.value})}/></label>
+          <label className="form-wide">Exercise name<input required maxLength={120} value={item.title} list={inputOptions+'-exercises'}
+            onChange={e => update(index,{title:e.target.value})}/></label>
           {form.cadence === 'weekly' && <label className="form-wide">Training day<select value={item.day ?? 1} onChange={e => update(index,{day:Number(e.target.value)})}>
             {Array.from({length:7},(_,i) => <option key={i+1} value={i+1}>Day {i+1}</option>)}</select></label>}
           {([['sets','Sets',1,100,1],['reps','Reps',1,500,1],['load_kg','Load (kg)',0,1000,.1],['minutes','Minutes',0,600,1]] as const)

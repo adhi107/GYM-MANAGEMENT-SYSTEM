@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {ArrowDownToLine, CircleDollarSign, CreditCard, Plus, Wallet} from 'lucide-react';
 import {Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
 import type {Identity, Payment} from '@formline/shared-types';
+import {expenseCategories} from '@formline/shared-types/form-options';
 import {Metric} from './dashboards';
 import {api,download} from './state';
 import {dateText,Dialog,DownloadButton,Empty,ErrorState,FormDialog,Loading,money,PageHeader,Panel,Table,useData} from './ui';
@@ -78,7 +79,7 @@ export function FinancePage({identity,params,open}: {identity:Identity;params:Pa
   const correction = form?.kind === 'correct';
   const fields:Field[] = [
     {name:'description',label:'Description',initial:row?.description},
-    {name:'category',label:'Category',initial:row?.category,hint:'Examples include rent, utilities, equipment, and payroll.'},
+    {name:'category',label:'Category',initial:row?.category,suggestions:[...new Set([...expenseCategories,...(summary.data?.by_category ?? []).map(row => row.category)])]},
     {name:'amount',label:'Amount ('+currency+')',type:'number',min:.01,step:'.01',initial:row ? row.amount_minor/100 : undefined},
     {name:'incurred_on',label:'Expense date',type:'date',initial:correction ? row?.incurred_on : today},
     ...(!correction ? [{name:'branch_id',label:'Branch',initial:row?.branch_id || branch || branches.data?.[0]?.id,options:options(branches.data)}] : []),

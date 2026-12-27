@@ -71,13 +71,16 @@ Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the 
 ## Demonstrated workflow
 
 1. Start as Super Admin. Create a gym, select a subscription plan, and configure module access.
-2. Sign in as the provisioned gym owner. Replace the temporary password, create a membership plan, add a member with login credentials, and assign the membership.
+2. Give the provisioned owner their mobile number sign-in, workspace code, temporary password `12345`, and single-use setup code privately. The owner chooses a new password before opening the workspace. Create a membership plan, add a member with a mobile number, and assign the membership.
 3. Sign in as that member. Replace the temporary password, check in, log a workout, check out, and record a progress measurement.
 4. Open Attendance and Finances in the owner portal. Review visits, post a cash payment and an expense, download a receipt, and check the cash report.
 5. Disable Progress in the platform portal. The member navigation refreshes, and the API denies direct Progress requests immediately.
 
 ### Owner, trainer, and member tools
 
+- Add active or trial members using their mobile number. New gym owners and staff also sign in with their mobile number. Issue a fresh setup code for an existing account from the member profile, Staff accounts, or Owners. This replaces that account’s previous sign-in details and ends its old sessions. The setup code expires after 24 hours. Share it privately once you’ve verified the recipient.
+- Open **Gym services → Equipment** to add your gym’s machines and accessories from the starter catalogue, view the guides, and assign equipment to members in the same branch. Members can read the instructions in **My equipment**. Use **Register equipment** to add items specific to your gym.
+- Open **Nutrition & BMI** to browse USDA food entries and see values for 100 g, 250 g, 500 g, 1 kg, or a custom weight. In a meal plan, select the food by name and weigh the portion in grams. The editor calculates calories, protein, carbohydrates, and fat when the source reports those nutrients for each item. The adult BMI calculator uses CDC categories and keeps the entered measurements on the device.
 - Open a member profile to deactivate, reactivate, archive, or change their trainer. Use the **Archived** status filter to find and restore archived profiles.
 - Open **Workouts → Workout library** to create or edit daily routines and seven-day rotations with rest days, including the starter templates. Choose a start date and an optional end date when assigning to members. Edits in **Member training** apply to upcoming sessions. Members use **Daily schedule** to check off exercises, mark sessions complete, and see how many are left.
 - Open **Nutrition → Meal plan library** to create, copy, edit, or archive daily, weekly, and monthly meal templates. Set portions, optional nutrition targets, and member notes. **Member meal plans** shows assignments and lets staff apply a template update to upcoming meals. Members can browse their schedule, download a grocery list on the web, and mark meals complete or skipped.
@@ -96,6 +99,7 @@ Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the 
 
 ## Documentation
 
+- Food data is bundled from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) Foundation Foods, SR Legacy, and FNDDS 2021–2023. Rebuild the reference with `python scripts/import_food_reference.py <USDA JSON ZIP paths>`.
 - [Architecture](ARCHITECTURE.md) and [database schema](docs/DATABASE.md)
 - [Implementation plan](IMPLEMENTATION_PLAN.md) and [feature status](FEATURE_MATRIX.md)
 - [Test plan](TEST_PLAN.md), [API conventions](docs/API.md) and [verification report](docs/VERIFICATION.md)
