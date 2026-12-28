@@ -37,35 +37,51 @@ npm run dev
 
 Open [the web app](http://127.0.0.1:5173/). The launcher starts or reuses the API on port **8000**, waits for readiness, then starts Vite on port **5173**. Local development uses SQLite, demo accounts, and mock payments by default. Set `FORMLINE_WEB_PORT` or `FORMLINE_API_PORT` if a port is in use.
 
-<details>
-<summary>Run the API and web app in separate PowerShell terminals</summary>
+### Run frontend and backend in separate terminals
 
-Start the API from the repository root.
+Start both services from the repository root. Keep the backend running while you work in the frontend terminal.
+
+#### Terminal 1 · Backend (FastAPI)
+
+**Windows PowerShell**
 
 ```powershell
 uv sync --project apps/api --python 3.12 --locked
+$env:FORMLINE_ENVIRONMENT = "development"
 $env:FORMLINE_DEMO = "true"
 $env:FORMLINE_PAYMENT_PROVIDER = "mock"
-uv run --project apps/api --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline --no-access-log
+uv run --project apps/api --python 3.12 --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline
 ```
 
-Start the web app from the repository root in a second terminal.
+**macOS or Linux**
 
-```powershell
-npm run dev -w @formline/web
+```sh
+uv sync --project apps/api --python 3.12 --locked
+FORMLINE_ENVIRONMENT=development FORMLINE_DEMO=true FORMLINE_PAYMENT_PROVIDER=mock \
+  uv run --project apps/api --python 3.12 --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline
 ```
 
-Vite proxies `/api` and `/health` to the API on port 8000. Set `API_PROXY` to use a different API origin. On Windows, stop Vite and Expo before reinstalling dependencies with `npm ci`.
+The backend starts on port **8000**. Open its [health endpoint](http://127.0.0.1:8000/health) or [Swagger UI](http://127.0.0.1:8000/api/docs).
 
-</details>
+#### Terminal 2 · Frontend (React and Vite)
+
+```sh
+npm ci
+npm run dev -w @formline/web -- --port 5173 --strictPort
+```
+
+Open the [frontend](http://127.0.0.1:5173/) on port **5173**. Vite proxies `/api` and `/health` to the backend. If you use another backend address, set `API_PROXY` in this terminal before starting Vite. On Windows, stop Vite and Expo before reinstalling dependencies with `npm ci`.
 
 ### Run with Docker Compose
 
 ```sh
 docker compose up --build -d
+docker compose ps
 ```
 
 Open [the Compose gateway](http://127.0.0.1:8080/). The stack includes Nginx, the web app, the API, MongoDB, Redis, and Celery workers. Copy [`.env.example`](.env.example) to `.env` to override development defaults. Set `FORMLINE_GATEWAY_PORT` to change port 8080 and update any custom `FORMLINE_ALLOWED_ORIGINS` accordingly.
+
+Follow the frontend, backend, and gateway logs with `docker compose logs -f web api nginx`. Stop the stack with `docker compose down`.
 
 | Open | Vite development | Docker Compose |
 | --- | --- | --- |
@@ -203,6 +219,17 @@ npm run test:e2e
 ```
 
 Browser tests launch a test API and web app with isolated demo data. To regenerate TypeScript API contracts after a schema change, rerun the contract command without `--check`. See the [test plan](TEST_PLAN.md), [verification report](docs/VERIFICATION.md), and [CI workflow](.github/workflows/ci.yml).
+
+### Push a README update
+
+From a local checkout on `main`, stage the README and push the commit to the configured GitHub remote.
+
+```sh
+git status --short --branch
+git add README.md
+git commit --only -m "Update README" -- README.md
+git push origin main
+```
 
 ## Further reading
 
