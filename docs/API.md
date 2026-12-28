@@ -10,5 +10,5 @@ Validation responses include `detail`, optional field-level `errors`, and `reque
 
 Manual payments and expenses accept an idempotency key. Online callbacks resolve the server-recorded provider order ID. Attendance and class reservations use atomic mutation and return conflicts when capacity or session state prevents a transition. The member directory supports a bounded page size and offset. Binary CSV and PDF responses are streamed with attachment names.
 
-The TypeScript client under `packages/api-client` shares typed core models across web and Expo. The shared request models are regenerated with `scripts/generate_contract.py` and checked in CI. The schema remains authoritative for advanced validation and endpoint details.
+The TypeScript client under `packages/api-client` shares typed core models across web and Expo. The shared request models are regenerated with `backend/scripts/generate_contract.py` and checked in CI. The schema remains authoritative for advanced validation and endpoint details.
 

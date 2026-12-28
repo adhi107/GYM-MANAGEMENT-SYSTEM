@@ -243,7 +243,7 @@ test('super admin manages a tenant logo, member counts, and public catalogue',as
   await gym.getByRole('button',{name:'Members',exact:true}).click();
   await expect(gym.getByRole('cell',{name:'Tenant test member'})).toBeVisible();
   await gym.getByRole('button',{name:'Branding',exact:true}).click();
-  await gym.locator('input[type=file]').setInputFiles('apps/web/public/fitness-zone-attili-logo.jpg');
+  await gym.locator('input[type=file]').setInputFiles('frontend/public/fitness-zone-attili-logo.jpg');
   await gym.getByRole('button',{name:'Upload logo',exact:true}).click();
   await expect(gym.locator('.tenant-brand-preview img')).toHaveAttribute('src',new RegExp('/public/'+slug+'/logo/'));
   await gym.getByRole('button',{name:'Membership catalogue',exact:true}).click();

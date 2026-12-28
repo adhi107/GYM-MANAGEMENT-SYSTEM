@@ -70,8 +70,8 @@ try {
       env.FORMLINE_PAYMENT_PROVIDER ??= 'mock';
     }
     env.FORMLINE_ALLOWED_ORIGINS ??= 'http://127.0.0.1:'+webPort+',http://localhost:'+webPort;
-    launch('API','uv',['run','--project','apps/api','--python','3.12','--locked','uvicorn','formline.main:app',
-      '--app-dir','apps/api','--host','127.0.0.1','--port',apiPort,'--reload','--reload-dir','apps/api/formline','--no-access-log'],env);
+    launch('API','uv',['run','--project','backend','--python','3.12','--locked','python','-m','uvicorn','formline.main:app',
+      '--app-dir','backend','--host','127.0.0.1','--port',apiPort,'--reload','--reload-dir','backend/formline','--no-access-log'],env);
     for (let attempt = 0; attempt < 45 && !stopping && !health; attempt++) {
       await delay(1000);
       health = await apiHealth();
@@ -84,7 +84,7 @@ try {
       throw new Error('An older Formline API is running at '+target.origin+'. '+nextStep);
     }
     launch('Web',process.execPath,[resolve(root,'node_modules/vite/bin/vite.js'),'--host','127.0.0.1','--port',webPort,'--strictPort'],
-      {...process.env,API_PROXY:target.origin},resolve(root,'apps/web'));
+      {...process.env,API_PROXY:target.origin},resolve(root,'frontend'));
   }
 } catch (error) {
   console.error(error.message);

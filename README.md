@@ -2,75 +2,80 @@
 
 **Multi-tenant gym management for platform admins, owners, trainers, and members.**
 
-[Quick start](#quick-start) · [Demo accounts](#demo-accounts) · [Membership catalogues](#membership-catalogues) · [Architecture](#architecture) · [Deployment](#deployment)
+[Quick start](#quick-start) · [Separate terminals](#run-frontend-and-backend-in-separate-terminals) · [Demo accounts](#demo-accounts) · [Mobile](#mobile-app) · [Linux deployment](#deployment)
 
-![Athlete beside a strength-training rack](apps/web/public/gym.webp)
+![Athlete beside a strength-training rack](frontend/public/gym.webp)
 
 Formline connects a branded public membership site, an installable web workspace, and a native Expo app to one API. Each gym has its own workspace, branches, pricing, and member records. Platform admins manage gym subscriptions and module access from a separate console.
 
 **Fitness Zone Attili** ships with a public catalogue based on its rate flyer. **Elite Fitness** is a separate demo gym with synthetic members, visits, payments, and training records.
 
-## What you can do
-
-| Area | Workflows |
-| --- | --- |
-| **Public site** | Find a gym, compare plans and durations, view offers and joining fees, choose a location, and submit a membership or trial request where enabled. |
-| **Memberships** | Import a flyer or price list, review and publish plans, edit pricing and offers, approve requests, and assign, renew, or freeze memberships. |
-| **Members and staff** | Create or import members, onboard accounts by mobile number, assign trainers, manage member status, and configure staff roles and branch access. |
-| **Attendance and classes** | Record manual or QR check-ins, track occupancy, correct visits, schedule group classes, reserve seats, and send in-app reminders. |
-| **Training and nutrition** | Assign workouts and meal plans, track completion and progress, calculate nutrients for measured portions, and manage equipment instructions. |
-| **Finance and operations** | Record payments and expenses, issue PDF receipts, review cash flow, export ledgers, and manage leads, inventory, lockers, and wellness logs. |
-| **Platform administration** | Provision gyms and owners, manage subscriptions and module overrides, compare member seats by gym or branch, upload logos, and review audit activity. |
-
-Module access depends on the gym’s subscription, overrides, and the signed-in user’s role. Consult the [feature matrix](FEATURE_MATRIX.md) and [known limitations](docs/LIMITATIONS.md) for scope and integration status.
-
 ## Quick start
 
-### Run without Docker
+### Prerequisites
 
-Use Node.js **22.22+ in the Node 22 line**, Python **3.12**, and [uv](https://docs.astral.sh/uv/). The project pins Node in [`.nvmrc`](.nvmrc).
+- **Node.js 22.22.0 or newer in the Node 22 line**, with npm. The repository pins the version in [`.nvmrc`](.nvmrc).
+- **Python 3.12** and [uv](https://docs.astral.sh/uv/) for the backend. Run `uv python install 3.12` if Python 3.12 is missing.
+- **Docker Engine and Docker Compose** if you use the containerized setup.
+
+Run npm commands from the **repository root**, the folder containing `package.json`, `frontend/`, `backend/`, and `mobile/`. npm installs the frontend, Expo app, and shared workspace packages together.
+
+### Run both services with one command
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the web app](http://127.0.0.1:5173/). The launcher starts or reuses the API on port **8000**, waits for readiness, then starts Vite on port **5173**. Local development uses SQLite, demo accounts, and mock payments by default. Set `FORMLINE_WEB_PORT` or `FORMLINE_API_PORT` if a port is in use.
+Run `npm ci` on the first setup and whenever the root lockfile changes. The launcher starts or reuses the backend and starts the frontend when the API is ready. It enables demo accounts and mock payments when it starts a development backend.
+
+| Service | Address |
+| --- | --- |
+| Frontend | [http://127.0.0.1:5173](http://127.0.0.1:5173/) |
+| Backend readiness | [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) |
+| Backend Swagger UI | [http://127.0.0.1:8000/api/docs](http://127.0.0.1:8000/api/docs) |
+
+Press **Ctrl+C** in the terminal to stop the services started by the launcher. A fresh local backend stores its SQLite database in `backend/formline.sqlite3`.
 
 ### Run frontend and backend in separate terminals
 
-Start both services from the repository root. Keep the backend running while you work in the frontend terminal.
+Start the backend in the first terminal and leave it running. Start the frontend from the repository root in a second terminal.
 
 #### Terminal 1 · Backend (FastAPI)
 
-**Windows PowerShell**
-
-```powershell
-uv sync --project apps/api --python 3.12 --locked
-$env:FORMLINE_ENVIRONMENT = "development"
-$env:FORMLINE_DEMO = "true"
-$env:FORMLINE_PAYMENT_PROVIDER = "mock"
-uv run --project apps/api --python 3.12 --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline
-```
-
-**macOS or Linux**
+From `backend/`, with the backend Python environment active, run:
 
 ```sh
-uv sync --project apps/api --python 3.12 --locked
-FORMLINE_ENVIRONMENT=development FORMLINE_DEMO=true FORMLINE_PAYMENT_PROVIDER=mock \
-  uv run --project apps/api --python 3.12 --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline
+uvicorn main:app --reload
 ```
 
-The backend starts on port **8000**. Open its [health endpoint](http://127.0.0.1:8000/health) or [Swagger UI](http://127.0.0.1:8000/api/docs).
+For a fresh backend environment, run `uv sync --locked` once from `backend/`. Activate it with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux.
+
+Uvicorn serves the API at `127.0.0.1:8000` and reloads it when Python files change. [Backend health](http://127.0.0.1:8000/health) · [Swagger UI](http://127.0.0.1:8000/api/docs)
+
+To enable the [demo accounts](#demo-accounts) and mock payments, add these lines to a local `backend/.env` file and restart Uvicorn.
+
+```dotenv
+FORMLINE_DEMO=true
+FORMLINE_PAYMENT_PROVIDER=mock
+```
 
 #### Terminal 2 · Frontend (React and Vite)
 
+Run `npm ci` if you still need to install dependencies, then start the web workspace.
+
 ```sh
-npm ci
-npm run dev -w @formline/web -- --port 5173 --strictPort
+npm run dev --workspace @formline/web -- --port 5173 --strictPort
 ```
 
-Open the [frontend](http://127.0.0.1:5173/) on port **5173**. Vite proxies `/api` and `/health` to the backend. If you use another backend address, set `API_PROXY` in this terminal before starting Vite. On Windows, stop Vite and Expo before reinstalling dependencies with `npm ci`.
+Vite serves the frontend on port **5173** and forwards `/api` and `/health` to `http://127.0.0.1:8000`. If you enabled demo mode in the backend, sign in with one of the [demo accounts](#demo-accounts). [Open the frontend](http://127.0.0.1:5173/)
+
+#### Change ports or troubleshoot startup
+
+- **Port in use.** In `backend/`, run `uvicorn main:app --reload --port 8001`. In the frontend terminal, set `$env:API_PROXY = "http://127.0.0.1:8001"` in PowerShell or `export API_PROXY=http://127.0.0.1:8001` in Bash, then start Vite. With the combined launcher, set `FORMLINE_WEB_PORT` or `FORMLINE_API_PORT` before running `npm run dev`.
+- **Frontend opens but the API is unavailable.** Check the backend terminal and open its `/health` endpoint. If it is ready, check the frontend’s `API_PROXY` and restart Vite after changing it.
+- **A demo account fails to sign in.** Confirm that the backend started with `FORMLINE_DEMO=true` and that the selected workspace code matches the username in the [demo table](#demo-accounts).
+- **Vite is not recognized.** Run `npm ci` from the repository root and wait for it to finish. Once installed, you can run `npm run dev` directly from `frontend/` to start Vite on port 5173.
 
 ### Run with Docker Compose
 
@@ -107,6 +112,20 @@ Select **Sign in**, then choose **Try a demo account** or enter a username and w
 
 A quick end-to-end demo is to submit a plan request from the Fitness Zone catalogue, approve it in the Fitness Zone owner’s **Overview**, and check the new term in **Memberships**.
 
+## What you can do
+
+| Area | Workflows |
+| --- | --- |
+| **Public site** | Find a gym, compare plans and durations, view offers and joining fees, choose a location, and submit a membership or trial request where enabled. |
+| **Memberships** | Import a flyer or price list, review and publish plans, edit pricing and offers, approve requests, and assign, renew, or freeze memberships. |
+| **Members and staff** | Create or import members, onboard accounts by mobile number, assign trainers, manage member status, and configure staff roles and branch access. |
+| **Attendance and classes** | Record manual or QR check-ins, track occupancy, correct visits, schedule group classes, reserve seats, and send in-app reminders. |
+| **Training and nutrition** | Assign workouts and meal plans, track completion and progress, calculate nutrients for measured portions, and manage equipment instructions. |
+| **Finance and operations** | Record payments and expenses, issue PDF receipts, review cash flow, export ledgers, and manage leads, inventory, lockers, and wellness logs. |
+| **Platform administration** | Provision gyms and owners, manage subscriptions and module overrides, compare member seats by gym or branch, upload logos, and review audit activity. |
+
+Module access depends on the gym’s subscription, overrides, and the signed-in user’s role. [Feature matrix](FEATURE_MATRIX.md) · [Known limitations](docs/LIMITATIONS.md)
+
 ## Membership catalogues
 
 ### Give each gym its own page
@@ -140,14 +159,21 @@ Customers choose a term and location, then submit their details. The owner revie
 
 ## Mobile app
 
+Start the backend first, then run Expo from the repository root after installing the npm dependencies.
+
 ```sh
-npm ci
 npm run mobile
 ```
 
-Set `EXPO_PUBLIC_FORMLINE_API` to the API address including `/api/v1`. Android emulators default to `http://10.0.2.2:8000/api/v1`. Use an API address reachable from the device when testing on a phone.
+Set `EXPO_PUBLIC_FORMLINE_API` before starting Expo when you need to override the API URL.
 
-The Expo app uses secure token storage and supports native workflows such as QR scanning, sign-in, and member activity. For Expo development builds, signing, EAS profiles and device checks, see [Android and iOS builds](docs/ANDROID.md).
+| Device | API URL |
+| --- | --- |
+| Android emulator | `http://10.0.2.2:8000/api/v1` by default |
+| iOS simulator on the backend host | `http://127.0.0.1:8000/api/v1` |
+| Physical device or release build | An API URL reachable from the device, such as `https://gym.example.com/api/v1` |
+
+The Expo app uses secure token storage and supports native workflows such as QR scanning, sign-in, and member activity. [Android and iOS build guide](mobile/README.md)
 
 ## Architecture
 
@@ -168,11 +194,11 @@ The web and mobile apps share TypeScript models and an API client. FastAPI deriv
 
 | Path | What lives there |
 | --- | --- |
-| [`apps/web`](apps/web) | React, TypeScript and Vite. Public catalogues, gym workspaces, and platform console. |
-| [`apps/mobile`](apps/mobile) | React Native and Expo. Member and staff screens. |
-| [`apps/api`](apps/api) | FastAPI service, storage adapters, checkout, imports, and background jobs. |
+| [`frontend/`](frontend) | React pages, Vite configuration, public assets, and the frontend Dockerfile. |
+| [`backend/`](backend) | FastAPI, Celery jobs, Python dependencies, API tests, backend tools, and the backend Dockerfile. |
+| [`mobile/`](mobile) | React Native screens, Expo configuration, app assets, and EAS build profiles. |
 | [`packages/shared-types`](packages/shared-types), [`packages/api-client`](packages/api-client), [`packages/design-tokens`](packages/design-tokens) | TypeScript models, shared requests, and design tokens. |
-| [`infrastructure`](infrastructure), [`scripts`](scripts), [`tests/e2e`](tests/e2e) | Containers, development and maintenance commands, and browser tests. |
+| [`infrastructure/`](infrastructure), [`scripts/`](scripts), [`tests/e2e/`](tests/e2e) | Deployment and gateway configuration, shared development commands, and browser tests. |
 
 See [architecture and tenant isolation](ARCHITECTURE.md), [database schema](docs/DATABASE.md), and [API conventions](docs/API.md).
 
@@ -181,7 +207,7 @@ See [architecture and tenant isolation](ARCHITECTURE.md), [database schema](docs
 | Variable | Purpose |
 | --- | --- |
 | `FORMLINE_ENVIRONMENT`, `FORMLINE_DEMO` | Environment and demo account mode. Production requires demo mode off. |
-| `FORMLINE_DATABASE_URL`, `FORMLINE_DATABASE_NAME` | Storage connection and database name. Local launches default to `formline.sqlite3`. |
+| `FORMLINE_DATABASE_URL`, `FORMLINE_DATABASE_NAME` | Storage connection and database name. New local launches default to `backend/formline.sqlite3`. Older checkouts can still use an existing database in the repository root. |
 | `FORMLINE_REDIS_URL`, `FORMLINE_JWT_SECRET` | Redis connection and signing secret. Production requires Redis and a signing secret of at least 32 characters. |
 | `FORMLINE_ALLOWED_ORIGINS` | Comma-separated browser origins. Set these to the deployed web origins. |
 | `FORMLINE_BOOTSTRAP_USER`, `FORMLINE_BOOTSTRAP_PASSWORD` | Private credentials for creating the first platform admin. |
@@ -189,17 +215,28 @@ See [architecture and tenant isolation](ARCHITECTURE.md), [database schema](docs
 | `FORMLINE_PAYMENT_PROVIDER` | Mock for local testing or Razorpay with configured credentials. |
 | `EXPO_PUBLIC_FORMLINE_API` | API base URL for Expo clients, including `/api/v1`. |
 
-Keep production credentials in deployment secrets or a private environment file. See [API configuration](apps/api/formline/config.py), [the local environment example](.env.example), and [security controls](SECURITY.md).
+Keep production credentials in deployment secrets or a private environment file. See [API configuration](backend/formline/config.py), [the local environment example](.env.example), and [security controls](SECURITY.md).
 
 ## Deployment
 
-1. Configure authenticated MongoDB, Redis, HTTPS ingress, browser origins, and secrets. Use `FORMLINE_ENVIRONMENT=production` with demo mode and mock payments off.
-2. Build and deploy the web and API together. GitHub Actions checks pushes and pull requests. Deploying to a running server is a separate step.
-3. Check `/health` through the deployment gateway. A ready API reports `status: ready` and an `api_revision` that meets the web build’s [required revision](packages/shared-types/api-revision.json). If the site reports an older API, deploy the current API image and check the gateway again.
+Install Docker Engine, the Compose plugin, and OpenSSL on your Linux server. Run the commands below from the project root with your domain in place of `gym.example.com`.
 
-On first production startup, the seed creates the **Fitness Zone Attili** workspace if missing, including the Attili branch, logo, INR currency, Professional subscription, and nine flyer plans. It preserves existing gym settings and price edits. Sign in to `_platform` with the configured bootstrap account, change its temporary password, and invite the owner from **Gyms → Fitness Zone Attili → Owners**. Transfer private member and payment records through a database migration.
+```sh
+sh infrastructure/aws/init-env.sh gym.example.com
+docker compose --env-file infrastructure/aws/.env -f infrastructure/aws/compose.yaml up --build --wait
+curl -fsS http://127.0.0.1:18080/health
+```
 
-Public membership requests and in-app notifications are available. Live provider payments and messaging, signed store builds, restore drills, and load testing have separate release prerequisites. See [deployment and recovery](docs/DEPLOYMENT.md), [security controls](SECURITY.md), and [known limitations](docs/LIMITATIONS.md).
+This starts the frontend, backend, authenticated MongoDB and Redis, and Celery on one server. The gateway listens on loopback. Enable HTTPS with the included Caddy profile or point your server’s existing HTTPS proxy at the gateway. GitHub Actions runs checks for both Compose configurations.
+
+If the domain already points to this server and ports **80** and **443** are available, start the included Caddy service.
+
+```sh
+docker compose --env-file infrastructure/aws/.env -f infrastructure/aws/compose.yaml --profile tls up --wait
+curl -fsS https://gym.example.com/health
+```
+
+Sign in over HTTPS with the bootstrap account from the server’s private environment file and workspace code `_platform`. Change its temporary password. The backend seeds **Fitness Zone Attili** on first production startup. [HTTPS options, upgrades, and backups](docs/DEPLOYMENT.md) · [Mobile builds](mobile/README.md) · [Known limitations](docs/LIMITATIONS.md)
 
 ## Development and verification
 
@@ -210,31 +247,20 @@ npm test
 npm run build
 npm run typecheck:mobile
 
-uv sync --project apps/api --python 3.12 --locked
-uv run --project apps/api --locked pytest apps/api/tests -q
-uv run --project apps/api --locked python scripts/generate_contract.py --check
+uv sync --project backend --python 3.12 --locked
+uv run --project backend --locked python -m pytest backend/tests -q
+uv run --project backend --locked python backend/scripts/generate_contract.py --check
 
 npx playwright install chromium
 npm run test:e2e
 ```
 
-Browser tests launch a test API and web app with isolated demo data. To regenerate TypeScript API contracts after a schema change, rerun the contract command without `--check`. See the [test plan](TEST_PLAN.md), [verification report](docs/VERIFICATION.md), and [CI workflow](.github/workflows/ci.yml).
-
-### Push a README update
-
-From a local checkout on `main`, stage the README and push the commit to the configured GitHub remote.
-
-```sh
-git status --short --branch
-git add README.md
-git commit --only -m "Update README" -- README.md
-git push origin main
-```
+The web build is written to `frontend/dist/`. Browser tests launch a test API and web app with isolated demo data. To regenerate TypeScript API contracts after a schema change, rerun the contract command without `--check`. [Test plan](TEST_PLAN.md) · [Verification report](docs/VERIFICATION.md) · [CI workflow](.github/workflows/ci.yml)
 
 ## Further reading
 
 - [Feature matrix](FEATURE_MATRIX.md) · [Implementation plan](IMPLEMENTATION_PLAN.md)
 - [Architecture](ARCHITECTURE.md) · [Database schema](docs/DATABASE.md) · [API conventions](docs/API.md)
-- [Deployment and recovery](docs/DEPLOYMENT.md) · [Mobile builds](docs/ANDROID.md) · [Security](SECURITY.md)
-- Nutrition reference data comes from USDA FoodData Central Foundation Foods, SR Legacy, and FNDDS 2021–2023. To rebuild it, use [the reference import script](scripts/import_food_reference.py) with the [USDA dataset downloads](https://fdc.nal.usda.gov/download-datasets/).
+- [Deployment and recovery](docs/DEPLOYMENT.md) · [Mobile builds](mobile/README.md) · [Security](SECURITY.md)
+- Nutrition reference data comes from USDA FoodData Central Foundation Foods, SR Legacy, and FNDDS 2021–2023. Rebuild it with the backend import script and the USDA dataset downloads. [Reference import script](backend/scripts/import_food_reference.py) · [USDA datasets](https://fdc.nal.usda.gov/download-datasets/)
 

@@ -21,9 +21,9 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run typecheck:mobile
-      - run: uv sync --project apps/api --python 3.12 --locked
-      - run: uv run --project apps/api pytest apps/api/tests -q
-      - run: uv run --project apps/api python scripts/generate_contract.py --check
+      - run: uv sync --project backend --python 3.12 --locked
+      - run: uv run --project backend --locked python -m pytest backend/tests -q
+      - run: uv run --project backend --locked python backend/scripts/generate_contract.py --check
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
@@ -49,6 +49,42 @@ jobs:
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8080/api/v1/nutrition/foods?q=icecream')" = 401
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8080/api/v1/equipment/catalogue')" = 401
       - run: curl --fail http://127.0.0.1:8080/ -o /dev/null
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: infrastructure/aws/compose.yaml
+      COMPOSE_ENV_FILES: infrastructure/aws/.env
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh infrastructure/aws/init-env.sh gym.example.com
+      - run: docker compose --profile tls config --quiet
+      - run: docker compose up --build --wait --wait-timeout 180
+      - name: Verify readiness and the seeded gym through the production gateway
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:18080/ -o /dev/null
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          gateway = "http://127.0.0.1:18080"
+          with urlopen(gateway + "/health", timeout=10) as response:
+              health = json.load(response)
+          revision = json.loads(Path("packages/shared-types/api-revision.json").read_text())
+          assert health["status"] == "ready"
+          assert health["api_revision"] >= revision["apiRevision"]
+          with urlopen(gateway + "/api/v1/public/fitness-zone-attili", timeout=10) as response:
+              catalogue = json.load(response)
+          assert catalogue["currency"] == "INR"
+          assert len(catalogue["plans"]) == 9
+          with urlopen(gateway + catalogue["logo_url"], timeout=10) as response:
+              assert response.headers.get_content_type() == "image/png"
+          PY
       - if: failure()
         run: docker compose logs --no-color
       - if: always()

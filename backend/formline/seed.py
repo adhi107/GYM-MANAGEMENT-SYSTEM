@@ -52,7 +52,7 @@ async def fitness_zone_data(store: Store, *, create_missing: bool):
     if not await store.get("tenant_assets", slug, FITNESS_ZONE_LOGO_ID):
         logo = Path(__file__).with_name(FITNESS_ZONE_LOGO)
         if not logo.is_file():
-            logo = logo.parents[2] / "web" / "public" / FITNESS_ZONE_LOGO
+            logo = logo.parents[2] / "frontend" / "public" / FITNESS_ZONE_LOGO
         await store.ensure("tenant_assets", slug, FITNESS_ZONE_LOGO_ID, {
             "png": logo_png(logo.read_bytes()), "created_at": stamp(),
         })

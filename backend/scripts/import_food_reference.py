@@ -12,8 +12,8 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DESTINATION = ROOT / "apps" / "api" / "formline" / "food_reference.json.gz"
+BACKEND = Path(__file__).resolve().parents[1]
+DESTINATION = BACKEND / "formline" / "food_reference.json.gz"
 DATASETS = {"FoundationFoods": "Foundation Foods", "SRLegacyFoods": "SR Legacy", "SurveyFoods": "FNDDS"}
 
 

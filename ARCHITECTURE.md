@@ -35,14 +35,14 @@ The SQLite adapter supports deterministic local runs when Docker is unavailable.
 
 | Component | Location |
 | --- | --- |
-| Auth, sessions and roles | `apps/api/formline/auth.py`, `platform.py` |
-| Memberships, attendance, classes and training | `apps/api/formline/operations.py` |
-| Finance and payment adapters | `apps/api/formline/finance.py` |
-| Gym services and public catalogue | `apps/api/formline/extras.py` |
-| Dashboard and occupancy streaming | `apps/api/formline/dashboard.py` |
-| Scheduled in-app renewals | `apps/api/formline/worker.py` |
-| Storage and indexes | `apps/api/formline/store.py` |
-| Web and mobile | `apps/web`, `apps/mobile` |
+| Auth, sessions and roles | `backend/formline/auth.py`, `platform.py` |
+| Memberships, attendance, classes and training | `backend/formline/operations.py` |
+| Finance and payment adapters | `backend/formline/finance.py` |
+| Gym services and public catalogue | `backend/formline/extras.py` |
+| Dashboard and occupancy streaming | `backend/formline/dashboard.py` |
+| Scheduled in-app renewals | `backend/formline/worker.py` |
+| Storage and indexes | `backend/formline/store.py` |
+| Web and mobile | `frontend`, `mobile` |
 
 See [database schema](docs/DATABASE.md), [security boundaries](SECURITY.md), and [verification coverage](FEATURE_MATRIX.md).
 

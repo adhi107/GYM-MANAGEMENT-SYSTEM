@@ -10,7 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        component: [api, web]
+        include:
+          - component: api
+            directory: backend
+          - component: web
+            directory: frontend
     steps:
       - uses: actions/checkout@v4
       - id: image
@@ -26,7 +30,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: infrastructure/docker/${{ matrix.component }}.Dockerfile
+          file: ${{ matrix.directory }}/Dockerfile
           push: true
           tags: ${{ steps.image.outputs.name }}:${{ github.ref_name }}
 

@@ -11,8 +11,8 @@ export default defineConfig({
   use:{actionTimeout:15000,navigationTimeout:35000,baseURL:process.env.FORMLINE_WEB_URL || 'http://127.0.0.1:5174',trace:'retain-on-failure',...devices['Desktop Chrome']},
   webServer:process.env.FORMLINE_USE_RUNNING_SERVERS ? undefined : [
     {
-      command:JSON.stringify(resolve(process.platform === 'win32' ? 'apps/api/.venv/Scripts/python.exe' : 'apps/api/.venv/bin/python'))+
-        ' -m uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8011 --no-access-log',
+      command:JSON.stringify(resolve(process.platform === 'win32' ? 'backend/.venv/Scripts/python.exe' : 'backend/.venv/bin/python'))+
+        ' -m uvicorn formline.main:app --app-dir backend --host 127.0.0.1 --port 8011 --no-access-log',
       url:'http://127.0.0.1:8011/health',
       env:{FORMLINE_ENVIRONMENT:'test',FORMLINE_DEMO:'true',FORMLINE_PAYMENT_PROVIDER:'mock',
         FORMLINE_DATABASE_URL:'sqlite:///.cache/e2e.sqlite3',FORMLINE_ALLOWED_ORIGINS:'http://127.0.0.1:5174'},

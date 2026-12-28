@@ -3,6 +3,7 @@ dist/
 .venv/
 .cache/
 .env
+.env.init.*
 __pycache__/
 *.py[cod]
 *.sqlite3*

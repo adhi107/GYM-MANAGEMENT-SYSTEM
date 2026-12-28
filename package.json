@@ -1,7 +1,7 @@
 {
   "name": "formline-fitness",
   "private": true,
-  "workspaces": ["apps/web", "apps/mobile", "packages/shared-types", "packages/api-client", "packages/design-tokens"],
+  "workspaces": ["frontend", "mobile", "packages/shared-types", "packages/api-client", "packages/design-tokens"],
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run build -w @formline/web",

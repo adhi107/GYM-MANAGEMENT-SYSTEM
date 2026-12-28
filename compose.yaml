@@ -2,7 +2,7 @@ name: formline
 x-api: &api
   build:
     context: .
-    dockerfile: infrastructure/docker/api.Dockerfile
+    dockerfile: backend/Dockerfile
   environment: &api-env
     FORMLINE_ENVIRONMENT: ${FORMLINE_ENVIRONMENT:-development}
     FORMLINE_DEMO: ${FORMLINE_DEMO:-true}
@@ -30,7 +30,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: infrastructure/docker/web.Dockerfile
+      dockerfile: frontend/Dockerfile
     networks: [private]
     restart: unless-stopped
     healthcheck:

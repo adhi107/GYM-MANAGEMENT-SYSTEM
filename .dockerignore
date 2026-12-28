@@ -2,11 +2,15 @@
 **/.venv
 **/__pycache__
 **/dist
+**/.pytest_cache
+**/.expo
 .cache
 .env
+**/.env
+**/.env.init.*
 .git
 test-results
 playwright-report
-*.sqlite3*
+**/*.sqlite3*
 backups
 

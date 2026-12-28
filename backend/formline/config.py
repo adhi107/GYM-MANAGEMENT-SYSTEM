@@ -1,14 +1,24 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def local_database_url() -> str:
+    backend = Path(__file__).resolve().parents[1]
+    database = backend / "formline.sqlite3"
+    legacy_database = backend.parent / database.name
+    if not database.exists() and legacy_database.is_file():
+        database = legacy_database
+    return f"sqlite:///{database.as_posix()}"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="FORMLINE_", env_file=".env", extra="ignore")
     environment: Literal["development", "test", "production"] = "development"
-    database_url: str = "sqlite:///formline.sqlite3"
+    database_url: str = Field(default_factory=local_database_url)
     database_name: str = "formline"
     redis_url: str = ""
     jwt_secret: str = ""
