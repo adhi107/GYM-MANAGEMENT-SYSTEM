@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
-import {ArrowRight, CalendarDays, History, LogIn, LogOut, Plus, ScanLine, Search, Upload} from 'lucide-react';
+import {ArrowRight, ArrowUpRight, CalendarDays, History, LogIn, LogOut, Plus, ScanLine, Search, Upload} from 'lucide-react';
 import type {Attendance, Identity, Member, Membership} from '@formline/shared-types';
+import {planTerm} from '@formline/shared-types/plans';
 import {AttendanceRows} from './dashboards';
 import {api, download} from './state';
 import {Avatar, dateText, Dialog, DownloadButton, Empty, ErrorState, Loading, money, PageHeader, Panel, Status, Table, useData} from './ui';
@@ -8,6 +9,8 @@ import {BranchFilter, changeFilters, choices, route, useAction} from './page-too
 import type {Branch,List,Open,PageParams,Plan} from './page-tools';
 import {MemberProfile} from './member-profile';
 import {PaginatedList, Pagination} from './pagination';
+import {publicMembershipHref} from './public-gym';
+import {MembershipPlanImport} from './membership-plan-import';
 
 type MemberPageProps = {params:PageParams;open:Open;identity:Identity};
 
@@ -97,6 +100,7 @@ export function Memberships({params,open,identity}: {params:PageParams;open:Open
   const terms = useData<Membership[]>(route('/memberships',{member_id:member,branch}));
   const plans = useData<Plan[]>('/membership-plans');
   const [planSearch,setPlanSearch] = useState('');
+  const [importPlans,setImportPlans] = useState(false);
   const [availability,setAvailability] = useState('');
   const [history,setHistory] = useState<Plan>();
   const [checkout,setCheckout] = useState<{order_id:string;provider:string;amount_minor:number} | null>(null);
@@ -106,7 +110,7 @@ export function Memberships({params,open,identity}: {params:PageParams;open:Open
     .sort((a,b) => expiry ? a.ends_on.localeCompare(b.ends_on) : b.starts_on.localeCompare(a.starts_on));
   const setFilter = (values:Record<string,string|null>) => changeFilters('memberships',params,values);
   const shownPlans = plans.data?.filter(plan => (!availability || !!plan.retired === (availability === 'retired')) &&
-    [plan.name,plan.collection,plan.description].join(' ').toLowerCase().includes(planSearch.trim().toLowerCase()));
+    [plan.name,plan.collection,plan.description,plan.offer].join(' ').toLowerCase().includes(planSearch.trim().toLowerCase()));
   return <>
     <PageHeader title={own ? 'My membership' : 'Memberships'} caption={own ? 'View your plan and membership history.' : 'Create plans, assign memberships, and manage renewals.'}
       actions={!own && <><button className="button secondary" onClick={() => document.getElementById('membership-catalogue')?.scrollIntoView({block:'start'})}>
@@ -140,7 +144,15 @@ export function Memberships({params,open,identity}: {params:PageParams;open:Open
       </Table> : terms.data && <Empty title="No matching memberships"/>}
     </Panel>
     <div id="membership-catalogue" className="scroll-target"><Panel title="Membership plans" caption={own ? 'Available packages at your gym' :
-      shownPlans ? shownPlans.length+' matching plans' : 'Manage catalogue prices and availability'}>
+      shownPlans ? shownPlans.length+' matching plans' : 'Manage catalogue prices and availability'}
+      action={<div className="row-actions">
+        {identity.user.role === 'owner' && <button type="button" className="button secondary small" onClick={() => setImportPlans(true)}>
+          <Upload size={15} aria-hidden="true"/>Import membership plans
+        </button>}
+        {identity.tenant && identity.features.includes('public') && <a className="button secondary small" href={publicMembershipHref(identity.tenant.slug)} target="_blank" rel="noreferrer">
+          View public membership page<ArrowUpRight size={15} aria-hidden="true"/>
+        </a>}
+      </div>}>
       {!own && <div className="filter-bar">
         <label>Find a plan<input placeholder="Name or plan family" value={planSearch} onChange={event => setPlanSearch(event.target.value)}/></label>
         <label>Availability<select value={availability} onChange={event => setAvailability(event.target.value)}>
@@ -154,7 +166,8 @@ export function Memberships({params,open,identity}: {params:PageParams;open:Open
         {plan.retired && <Status>Retired</Status>}
         <strong>{money(plan.price_minor,identity.tenant?.currency)}</strong>
         {!!plan.joining_fee_minor && <p>+ {money(plan.joining_fee_minor,identity.tenant?.currency)} joining fee</p>}
-        <p>{plan.term ?? plan.duration_days+' days'} · {plan.description || 'Membership access'}</p>
+        <p>{planTerm(plan)} · {plan.description || 'Membership access'}</p>
+        {plan.offer && <p className="membership-plan-offer">{plan.offer}</p>}
         {!own && <div className="row-actions">
           <button className="button secondary small" aria-label={(managePricing ? 'Edit plan & pricing for ' : 'Edit public details for ')+plan.name}
             onClick={() => open((managePricing ? 'edit-plan:' : 'plan-presentation:')+plan.id)}>
@@ -174,6 +187,8 @@ export function Memberships({params,open,identity}: {params:PageParams;open:Open
           },'')}>Start checkout</button>}
       </article>)}</div>}</PaginatedList> : plans.data && <Empty title="No matching plans"/>}
     </Panel></div>
+    {importPlans && identity.tenant && <MembershipPlanImport endpoint="/membership-plans" gym={identity.tenant.name}
+      currency={identity.tenant.currency} isPublic={identity.features.includes('public')} close={() => setImportPlans(false)}/>}
     {history && <PlanRateHistory plan={history} identity={identity} close={() => setHistory(undefined)}/>}
     {checkout && <Dialog title="Membership checkout" onClose={() => setCheckout(null)}><div className="dialog-form">
       <p>{money(checkout.amount_minor,identity.tenant?.currency)} · {checkout.provider === 'mock' ? 'Local test payment' : 'Razorpay order'}</p>

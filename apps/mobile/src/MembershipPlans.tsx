@@ -76,6 +76,7 @@ function PlanCard({title, options, gym, colors, titleFont, choose}: {
   return <View style={[styles.plan,{backgroundColor:colors.panel,borderColor:colors.border}]}>
     <Text accessibilityRole="header" style={[styles.name,{color:colors.text,fontFamily:titleFont}]}>{title}</Text>
     {!!plan.description && <Text style={{color:colors.muted}}>{plan.description}</Text>}
+    {!!plan.offer && <Text style={{color:colors.text,fontWeight:'700'}}>{plan.offer}</Text>}
     <View style={styles.options}>{options.map(option => <Pressable accessibilityRole="button"
       accessibilityState={{selected:option.id === plan.id}} key={option.id} onPress={() => setSelected(option.id)}
       style={[styles.option,{borderColor:option.id === plan.id ? colors.accent : colors.border}]}>

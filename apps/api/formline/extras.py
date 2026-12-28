@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from .auth import Current, digest
 from .cache import cache_catalogue, read_catalogue
@@ -403,14 +403,36 @@ async def register_device(payload: Device, actor: Current):
     return {"registered": True}
 
 
+class PublicGymSummary(BaseModel):
+    slug: str
+    name: str
+    logo_url: str | None
+
+
+@router.get("/public/directory/gyms")
+async def public_gym_directory(request: Request) -> list[PublicGymSummary]:
+    from .fitness_zone import NAME, SLUG
+
+    store = request.app.state.store
+    tenants = await store.find("tenants", PLATFORM)
+    gyms = []
+    for tenant in tenants:
+        if {"public", "memberships"}.issubset(await entitlements(store, tenant)):
+            gyms.append(PublicGymSummary(slug=tenant["slug"], name=tenant["name"], logo_url=tenant_logo_url(tenant)))
+    # The legacy flyer has its own public route until the workspace is provisioned.
+    if not any(tenant["id"] == SLUG for tenant in tenants):
+        gyms.append(PublicGymSummary(slug=SLUG, name=NAME, logo_url=None))
+    return sorted(gyms, key=lambda gym: (gym.name.casefold(), gym.slug))
+
+
 @router.get("/public/{slug}")
 async def public_workspace(slug: str, request: Request):
-    from .fitness_zone import BRANCH, NAME, SLUG, flyer_plans
+    from .fitness_zone import ACCENT, BRANCH, NAME, SLUG, flyer_plans
 
     store = request.app.state.store
     tenant = await store.get("tenants", PLATFORM, slug)
     if tenant is None and slug == SLUG:
-        return {"name": NAME, "accent": "#c7f861", "currency": "INR", "branches": [BRANCH],
+        return {"name": NAME, "accent": ACCENT, "currency": "INR", "branches": [BRANCH],
                 "plans": flyer_plans(), "member_features": [], "trial_booking": False, "checkout_available": True}
     features = await entitlements(store, tenant) if tenant else set()
     if "public" not in features:
@@ -434,7 +456,7 @@ async def public_workspace(slug: str, request: Request):
         **{k: row[k] for k in ("id", "name", "description", "duration_days", "price_minor")},
         "joining_fee_minor": row.get("joining_fee_minor", 0),
         "collection": row.get("collection"), "term": row.get("term"),
-        "duration_months": row.get("duration_months"), "highlights": row.get("highlights", []),
+        "duration_months": row.get("duration_months"), "highlights": row.get("highlights", []), "offer": row.get("offer"),
     } for row in await store.find("membership_plans", slug) if not row.get("retired")] if "memberships" in features else []
     return {**catalogue, "logo_url": tenant_logo_url(tenant), "plans": plans, **availability}
 

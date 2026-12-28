@@ -11,7 +11,7 @@ import {useForm, useWatch} from 'react-hook-form';
 import {zodResolver} from '@hookform/resolvers/zod';
 import {z} from 'zod';
 import {api, useApp} from './state';
-import {MembershipCatalogue, MembershipCheckout, PublicMemberTools, TrialDialog, usePublicGym} from './public-gym';
+import {MembershipCatalogue, MembershipCheckout, PublicMemberTools, publicMembershipHref, TrialDialog, usePublicGym} from './public-gym';
 import {Brand, ErrorState, FormDialog, money, useData} from './ui';
 import {BackendStatus} from './backend-status';
 
@@ -109,7 +109,7 @@ function SignInForm({code, name, navigate}: {code?: string; name?: string; navig
           spellCheck={false} maxLength={80} {...register('tenant')}/>
         {errors.tenant && <small role="alert">{errors.tenant.message}</small>}
       </label>}
-      {workspace && workspaceCodePattern.test(workspaceValue) && <a className="entry-text-link" href={'/?gym=' + encodeURIComponent(workspaceValue) + '#memberships'}>
+      {workspace && workspaceCodePattern.test(workspaceValue) && <a className="entry-text-link" href={publicMembershipHref(workspaceValue.toLowerCase())}>
         View this gym’s plans<ArrowUpRight size={14}/>
       </a>}
       {error !== null && <ErrorState error={error}/>}
@@ -136,13 +136,13 @@ export default function Login({code, landing = false, planId, onSignIn}: {
   const query = usePublicGym(catalogueCode);
   const gym = query.data;
   const scopedCode = code && workspaceCodePattern.test(code) ? code : undefined;
-  const brand = useData<{name:string;slug:string;accent:string;logo_url:string|null}>(scopedCode ? '/public/'+encodeURIComponent(scopedCode)+'/branding' : null);
-  const shownBrand = brand.data ?? (gym ? {...gym,slug:catalogueCode} : scopedCode ? {name:scopedCode,slug:scopedCode} : undefined);
+  const isBusiness = catalogueCode === business.code;
+  const brand = useData<{name:string;slug:string;accent:string;logo_url:string|null}>(!landing && scopedCode ? '/public/'+encodeURIComponent(scopedCode)+'/branding' : null);
+  const shownBrand = brand.data ?? (gym ? {...gym,slug:catalogueCode} : scopedCode && !isBusiness ? {name:scopedCode,slug:scopedCode} : undefined);
   const brandHref = scopedCode ? '/?gym='+encodeURIComponent(scopedCode) : '/';
   const signInLink = scopedCode ? '/?workspace=' + encodeURIComponent(scopedCode) : '/?signin=1';
-  const plansLink = landing && !planId ? '#memberships' : (scopedCode ? '/?gym=' + encodeURIComponent(scopedCode) : '/') + '#memberships';
+  const plansLink = landing && !planId ? '#memberships' : scopedCode ? publicMembershipHref(scopedCode) : '/#memberships';
   const signedIntoGym = session && session.user.tenant_id === catalogueCode;
-  const isBusiness = catalogueCode === business.code;
   const signInText = signedIntoGym ? 'Workspace' : 'Sign in';
   const canBookTrial = !!gym?.trial_booking && gym.branches.length > 0;
   const publicPage = landing && !planId;

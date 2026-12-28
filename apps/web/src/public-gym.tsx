@@ -1,36 +1,41 @@
-import {Activity, ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, CalendarDays, Check, CircleCheck, ClipboardList,
+import {Activity, ArrowLeft, ArrowRight, ArrowUpRight, Building2, CalendarClock, CalendarDays, Check, CircleCheck, ClipboardList,
   Dumbbell, HeartPulse, MapPin, ScanLine, Search, TrendingUp, UserRound, Utensils} from 'lucide-react';
 import {useState} from 'react';
 import type {CSSProperties,FormEvent} from 'react';
 import {ApiError, checkoutRequestId, publicGymPath, workspaceCodePattern} from '@formline/api-client';
 import type {PublicCheckoutInput, PublicGymCatalogue, PublicGymPlan} from '@formline/shared-types';
+import type {PublicGymSummary} from '@formline/shared-types/api.generated';
 import {business} from '@formline/shared-types/branding';
 import {fitnessZoneFlyer} from '@formline/shared-types/fitness-zone';
 import {comparePlanPrice, groupPlans, planTerm} from '@formline/shared-types/plans';
 import {api} from './state';
-import {ErrorState, FormDialog, Loading, money, useData} from './ui';
+import {Dialog, ErrorState, FormDialog, GymMark, Loading, money, useData} from './ui';
 import {PaginatedList} from './pagination';
 
-export function usePublicGym(code?: string) {
-  const query = useData<PublicGymCatalogue>(code && workspaceCodePattern.test(code) ? publicGymPath(code) : null);
-  const disabled = query.error instanceof ApiError && query.error.status === 404 &&
-    query.error.message === 'This gym’s public catalogue is disabled.';
-  const usingFlyer = code === business.code && !query.data && !disabled;
-  return {...query, data:query.data ?? (usingFlyer ? fitnessZoneFlyer : undefined), usingFlyer};
+export function publicMembershipHref(code: string, branch?: string) {
+  return '/?' + new URLSearchParams({gym:code,...(branch ? {branch} : {})}) + '#memberships';
 }
 
-export function GymLookup() {
+export function usePublicGym(code: string) {
+  const valid = workspaceCodePattern.test(code);
+  const query = useData<PublicGymCatalogue>(valid ? publicGymPath(code) : null);
+  const unavailable = !valid || (query.error instanceof ApiError && query.error.status === 404);
+  const usingFlyer = code === business.code && !query.data && !unavailable;
+  return {...query, data:unavailable ? undefined : query.data ?? (usingFlyer ? fitnessZoneFlyer : undefined), usingFlyer, unavailable};
+}
+
+function GymLookup() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
 
   function findGym(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const workspace = code.trim();
+    const workspace = code.trim().toLowerCase();
     if (!workspaceCodePattern.test(workspace)) {
       setError(workspace ? 'Use the workspace code your gym gave you.' : 'Enter your gym’s workspace code.');
       return;
     }
-    window.location.assign('/?gym=' + encodeURIComponent(workspace) + '#memberships');
+    window.location.assign(publicMembershipHref(workspace));
   }
 
   return <form className="gym-lookup" onSubmit={findGym}>
@@ -48,12 +53,45 @@ export function GymLookup() {
   </form>;
 }
 
-export function MembershipCatalogue({code, query}: {code?: string; query: ReturnType<typeof usePublicGym>}) {
+function GymChooser({code, close}: {code:string; close:()=>void}) {
+  const directory = useData<PublicGymSummary[]>('/public/directory/gyms');
+  const [search, setSearch] = useState('');
+  const filter = search.trim().toLowerCase();
+  const gyms = directory.error ? undefined : directory.data?.filter(gym =>
+    gym.name.toLowerCase().includes(filter) || gym.slug.includes(filter));
+
+  return <Dialog title="Choose a gym" className="gym-chooser" onClose={close} closeOnBackdrop>
+    <div className="dialog-form">
+      <label htmlFor="gym-search">Search by gym name or workspace code
+        <span className="entry-field"><Search size={17} aria-hidden="true"/>
+          <input id="gym-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoFocus/>
+        </span>
+      </label>
+      {directory.isLoading && <Loading/>}
+      {directory.error && <ErrorState error={directory.error} retry={() => directory.refetch()}/>}
+      {gyms && (gyms.length ? <PaginatedList key={filter} items={gyms} pageSize={6} label="Gyms">
+        {items => <ul className="gym-chooser-list">{items.map(gym => <li key={gym.slug}>
+          <a href={publicMembershipHref(gym.slug)} aria-current={gym.slug === code ? 'true' : undefined}
+            onClick={gym.slug === code ? close : undefined}>
+            <GymMark gym={gym} size={34}/>
+            <span><strong>{gym.name}</strong><small>{gym.slug}</small></span>
+            {gym.slug === code ? <Check size={17} aria-hidden="true"/> : <ArrowUpRight size={17} aria-hidden="true"/>}
+          </a>
+        </li>)}</ul>}
+      </PaginatedList> : <p role="status" className="entry-empty">{filter ? 'No gyms match your search.' : 'No gyms have public memberships available.'}</p>)}
+      <details className="gym-chooser-code" open={directory.error ? true : undefined}>
+        <summary>Use a workspace code</summary>
+        <GymLookup/>
+      </details>
+    </div>
+  </Dialog>;
+}
+
+export function MembershipCatalogue({code, query}: {code: string; query: ReturnType<typeof usePublicGym>}) {
   const gym = query.data;
   const isBusiness = code === business.code;
-  const askForRates = isBusiness && (!gym || !gym.plans.length);
-  const unavailable = !!code && (!workspaceCodePattern.test(code) ||
-    (query.error instanceof ApiError && query.error.status === 404));
+  const askForRates = isBusiness && !!gym && !gym.plans.length;
+  const [chooseGym, setChooseGym] = useState(false);
   const [compareTerm,setCompareTerm] = useState('');
   const [selected,setSelected] = useState<Record<string,string>>({});
   const [location,setLocation] = useState(() => new URLSearchParams(window.location.search).get('branch') ?? '');
@@ -66,18 +104,21 @@ export function MembershipCatalogue({code, query}: {code?: string; query: Return
   return <>
     <section id="memberships" tabIndex={-1} className="entry-catalogue" aria-labelledby="memberships-title">
       <div className="entry-catalogue-intro">
-        <h2 id="memberships-title">Membership plans</h2>
-        <p>{askForRates ? 'Contact Fitness Zone Attili for current membership options and prices.'
-          : gym ? 'Compare what’s included, choose a duration, and see the full price before you request a membership.'
-            : 'Enter your gym’s workspace code to see its plans and prices.'}</p>
+        <div>
+          <h2 id="memberships-title">Membership plans</h2>
+          {gym && <p>{askForRates ? 'Contact Fitness Zone Attili for current membership options and prices.'
+            : 'Compare what’s included, choose a duration, and see the full price before you request a membership.'}</p>}
+        </div>
+        <button type="button" className="entry-button entry-outline" onClick={() => setChooseGym(true)} aria-haspopup="dialog">
+          <Building2 size={17} aria-hidden="true"/>{gym ? 'Change gym' : 'Choose a gym'}
+        </button>
       </div>
       {query.isLoading && !query.usingFlyer && <Loading/>}
-      {unavailable && !query.usingFlyer && <p role="status" className="entry-empty">There’s no public catalogue for this workspace code.</p>}
-      {query.error && !unavailable && !query.usingFlyer && <ErrorState error={query.error} retry={() => query.refetch()}/>}
+      {query.unavailable && <p role="status" className="entry-empty">There’s no public catalogue for this workspace code.</p>}
+      {query.error && !query.unavailable && !query.usingFlyer && <ErrorState error={query.error} retry={() => query.refetch()}/>}
       {askForRates && <a className="entry-button entry-outline entry-pricing-link" href={business.instagram} target="_blank" rel="noreferrer">
         Ask about pricing on Instagram<ArrowUpRight size={16}/>
       </a>}
-      {(!code || (unavailable && !isBusiness)) && <GymLookup/>}
       {gym && (gym.plans.length ? <>
         {(terms.length > 1 || gym.branches.length > 1) && <div className="catalogue-controls">
           {terms.length > 1 && <div className="catalogue-terms" role="group" aria-label="Compare plans by duration">
@@ -93,7 +134,7 @@ export function MembershipCatalogue({code, query}: {code?: string; query: Return
           </label>}
         </div>}
         <PaginatedList key={compareTerm} items={shown} pageSize={9} label="Public membership plans">
-          {items => <div className="entry-plan-grid">{items.map(({key,title,options},index) => <PlanCard key={key} title={title} options={options} gym={gym} code={code!} index={index}
+          {items => <div className="entry-plan-grid">{items.map(({key,title,options},index) => <PlanCard key={key} title={title} options={options} gym={gym} code={code} index={index}
             branch={branch?.id} active={compareTerm ? options.find(plan => planTerm(plan) === compareTerm)?.id : selected[key]}
             choose={plan => {setCompareTerm('');setSelected(current => ({...current,[key]:plan}));}}/>)}</div>}
         </PaginatedList>
@@ -102,10 +143,7 @@ export function MembershipCatalogue({code, query}: {code?: string; query: Return
           <p><strong>How to join</strong> Select a plan and send your details. The gym reviews the request and confirms your start date.</p>
         </div>}
       </> : !isBusiness && <p className="entry-empty">This gym hasn’t published any membership plans yet.</p>)}
-      {isBusiness && <details className="entry-other-gym">
-        <summary>Find another gym</summary>
-        <GymLookup/>
-      </details>}
+      {chooseGym && <GymChooser code={code} close={() => setChooseGym(false)}/>}
     </section>
     {!!gym?.branches.length && <section id="locations" className="entry-locations" aria-labelledby="locations-title">
       <h2 id="locations-title">Gym locations</h2>
@@ -137,6 +175,7 @@ function PlanCard({title,options,gym,code,index,active,branch,choose}: {
     </div>
     <div aria-live="polite" className="entry-plan-totals">
       <div key={plan.id} className="entry-plan-price-change">
+        {plan.offer && <p className="membership-plan-offer">{plan.offer}</p>}
         <div className="entry-plan-price-line"><p className="entry-plan-price">{money(plan.price_minor,gym.currency)}</p><span>for {planTerm(plan)}</span></div>
         {perMonthMinor !== null && <p className="entry-plan-math">{money(perMonthMinor,gym.currency)} per month equivalent</p>}
         {savingsMinor > 0 && <p className="entry-plan-savings"><Check size={14} aria-hidden="true"/>Save {money(savingsMinor,gym.currency)} compared with monthly plan fees</p>}
@@ -183,7 +222,7 @@ export function MembershipCheckout({code, planId, query}: {
   const plan = gym?.plans.find(option => option.id === planId);
   const requestedBranch = new URLSearchParams(window.location.search).get('branch');
   const branch = gym?.branches.find(item => item.id === requestedBranch)?.id;
-  const back = '/?'+new URLSearchParams({gym:code,...(branch ? {branch} : {})})+'#memberships';
+  const back = publicMembershipHref(code, branch);
   return <main id="checkout" className="entry-main entry-checkout">
     <a className="entry-text-link" href={back}><ArrowLeft size={16}/>Back to membership plans</a>
     <h1>Membership checkout</h1>
@@ -230,6 +269,7 @@ function CheckoutForm({code,gym,plan,branch,refresh,canSubmit,offline}: {
       <h2 id="order-title">Order summary</h2>
       <p className="entry-card-description">{gym.name}</p>
       <h3>{plan.collection ?? plan.name}</h3>
+      {plan.offer && <p className="membership-plan-offer">{plan.offer}</p>}
       <dl>
         <div><dt>Duration</dt><dd>{planTerm(plan)}</dd></div>
         <div><dt>Membership</dt><dd>{money(plan.price_minor, gym.currency)}</dd></div>

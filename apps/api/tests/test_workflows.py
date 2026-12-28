@@ -10,12 +10,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from pymongo import AsyncMongoClient
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 
 from formline.auth import create_user, password_hasher
 from formline.config import Settings
 from formline.domain import local_today, now
 from formline.main import create_app
+from formline.membership_import import preview as preview_memberships
 from formline.finance import signature
 from formline.store import PLATFORM
 from formline.worker import build_reminders
@@ -642,6 +645,144 @@ async def test_class_updates_preserve_bookings_and_cancelled_history(service):
 
 
 @pytest.mark.asyncio
+async def test_public_gym_directory_respects_membership_entitlements(service):
+    app, client = service
+    path = "/api/v1/public/directory/gyms"
+    response = await client.get(path)
+    assert response.status_code == 200
+    assert response.json() == [
+        {"slug": "elite-fitness", "name": "Elite Fitness", "logo_url": None},
+        {"slug": "fitness-zone-attili", "name": "Fitness Zone Attili", "logo_url": None},
+    ]
+
+    store = app.state.store
+    admin = auth(await login(client, "superadmin"))
+    gym = "/api/v1/platform/tenants/elite-fitness"
+    for feature in ("public", "memberships"):
+        override = gym + "/features/" + feature
+        assert (await client.put(override, headers=admin, json={"enabled": False})).status_code == 200
+        assert [row["slug"] for row in (await client.get(path)).json()] == ["fitness-zone-attili"]
+        assert (await client.delete(override, headers=admin)).status_code == 204
+
+    assert (await client.patch(gym, headers=admin, json={"status": "suspended"})).status_code == 200
+    assert [row["slug"] for row in (await client.get(path)).json()] == ["fitness-zone-attili"]
+    assert (await client.get("/api/v1/public/elite-fitness")).status_code == 404
+    await store.change("tenant_subscriptions", "fitness-zone-attili", "current",
+                       lambda row: {**row, "expires_on": "2000-01-01", "grace_days": 0})
+    assert (await client.get(path)).json() == []
+
+
+async def test_fitness_zone_seed_adopts_existing_requests_and_preserves_gym_edits(tmp_path):
+    slug = "fitness-zone-attili"
+    path = f"/api/v1/public/{slug}"
+    config = Settings(environment="test", demo=False, database_url=f"sqlite:///{(tmp_path / 'seed.sqlite3').as_posix()}")
+    legacy = create_app(config)
+    async with legacy.router.lifespan_context(legacy):
+        async with AsyncClient(transport=ASGITransport(app=legacy), base_url="http://test") as client:
+            request = await client.post(path + "/checkout", json={
+                "plan_id": "strength-1m", "branch_id": "main", "quote_minor": 89900,
+                "request_id": "before-seed", "name": "First Visitor", "contact": "first@example.test",
+            })
+            assert request.status_code == 201
+        assert await legacy.state.store.get("tenants", PLATFORM, slug) is None
+
+    app = create_app(config.model_copy(update={"seed_fitness_zone": True}))
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        assert await store.find("users", slug) == []
+        assert [row["id"] for row in await store.find("tenants", PLATFORM)] == [slug]
+        assert await store.get("leads", slug, "checkout-before-seed")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            gym = (await client.get(path)).json()
+            assert gym["checkout_available"]
+            assert gym["branches"] == [{"id": "main", "name": "Attili"}]
+            assert gym["currency"] == "INR" and len(gym["plans"]) == 9
+            assert (await client.get(gym["logo_url"])).headers["content-type"] == "image/png"
+        await store.change("tenants", PLATFORM, slug, lambda row: {**row, "accent": "#123456", "status": "suspended"})
+        await store.change("branches", slug, "main", lambda row: {**row, "name": "Attili Training Centre"})
+        await store.change("membership_plans", slug, "strength-1m", lambda row: {**row, "price_minor": 95000, "retired": True})
+
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        tenant = await store.get("tenants", PLATFORM, slug)
+        assert (tenant["accent"], tenant["status"]) == ("#123456", "suspended")
+        assert (await store.get("branches", slug, "main"))["name"] == "Attili Training Centre"
+        plan = await store.get("membership_plans", slug, "strength-1m")
+        assert plan["price_minor"] == 95000 and plan["retired"]
+        assert len(await store.find("membership_plans", slug)) == 9
+        assert len(await store.find("leads", slug)) == 1
+
+
+def test_membership_import_extracts_pdf_and_scanned_flyer():
+    rows = ["Strength Plan   1 month   INR 899", "Cardio Plan   3 months   INR 2999"]
+    text_pdf = BytesIO()
+    pdf = Canvas(text_pdf)
+    for index, row in enumerate(rows):
+        pdf.drawString(55, 760-index*30, row)
+    pdf.save()
+
+    image = Image.new("RGB", (1250, 370), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=44)
+    for index, row in enumerate(rows):
+        draw.text((38, 40+100*index), row, font=font, fill="black")
+    png = BytesIO()
+    image.save(png, "PNG")
+    scanned_pdf = BytesIO()
+    pdf = Canvas(scanned_pdf)
+    pdf.drawImage(ImageReader(image), 30, 500, width=535, height=158)
+    pdf.save()
+
+    for source, suffix in [(text_pdf, ".pdf"), (png, ".png"), (scanned_pdf, ".pdf")]:
+        result = preview_memberships(source.getvalue(), suffix, "INR")
+        assert [(plan.duration_months, plan.price_minor) for plan in result.plans] == [(1, 89900), (3, 299900)]
+
+
+async def test_membership_import_preview_publish_and_offer_edit_are_gym_scoped(service):
+    _, client = service
+    root = "/api/v1"
+    owner = auth(await login(client, "owner", tenant="elite-fitness"))
+    customer = auth(await login(client, "customer", tenant="elite-fitness"))
+    admin = auth(await login(client, "superadmin"))
+    gym = root + "/membership-plans"
+    other = root + "/platform/tenants/fitness-zone-attili/membership-plans"
+    source = b"Plan name,Duration,Price,Offer price,Joining fee,Offer\nSummer Strength,3 months,1300,999,0,New member offer\n"
+    for endpoint, headers in [(gym, customer), (other, owner)]:
+        denied = await client.post(endpoint+"/import-preview?filename=flyer.csv", headers=headers, content=source)
+        assert denied.status_code == 403
+
+    response = await client.post(gym+"/import-preview?filename=flyer.csv", headers=owner, content=source)
+    draft = response.json()["plans"][0]
+    assert response.status_code == 200
+    assert (draft["price_minor"], draft["duration_months"], draft["offer"]) == (99900, 3, "New member offer")
+    assert not any(plan["name"] == draft["name"] for plan in (await client.get(gym, headers=owner)).json())
+
+    plan = {"name": draft["name"], "price_minor": 109900, "joining_fee_minor": 0, "duration_days": 90,
+            "duration_months": 3, "offer": "Summer offer"}
+    request = {"request_id": "reviewed-flyer", "plans": [plan]}
+    for _ in range(2):
+        published = await client.post(gym+"/import-publish", headers=owner, json=request)
+        assert published.status_code == 201 and published.json() == {"published": 1}
+    duplicate = await client.post(gym+"/import-publish", headers=owner, json={**request, "request_id": "duplicate"})
+    assert duplicate.status_code == 409
+
+    elite_page = root + "/public/elite-fitness"
+    fitness_page = root + "/public/fitness-zone-attili"
+    elite_plans = [row for row in (await client.get(elite_page)).json()["plans"] if row["name"] == plan["name"]]
+    assert len(elite_plans) == 1 and elite_plans[0]["offer"] == "Summer offer"
+    assert elite_plans[0]["term"] == "3 months"
+    assert all(row["name"] != plan["name"] for row in (await client.get(fitness_page)).json()["plans"])
+    plan_path = gym+"/"+elite_plans[0]["id"]+"/presentation"
+    assert (await client.patch(plan_path, headers=owner, json={"offer": None})).status_code == 200
+    assert next(row for row in (await client.get(elite_page)).json()["plans"] if row["id"] == elite_plans[0]["id"])["offer"] is None
+
+    admin_preview = await client.post(other+"/import-preview?filename=flyer.csv", headers=admin, content=source)
+    assert admin_preview.status_code == 200
+    assert (await client.post(other+"/import-publish", headers=admin, json=request)).status_code == 201
+    assert any(row["name"] == plan["name"] and row["price_minor"] == 109900
+               for row in (await client.get(fitness_page)).json()["plans"])
+
+
 async def test_fitness_zone_checkout_and_calendar_membership(service, monkeypatch):
     _, client = service
     url = "/api/v1/public/fitness-zone-attili"

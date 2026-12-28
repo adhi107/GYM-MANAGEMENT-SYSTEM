@@ -4,7 +4,7 @@ import {business} from './branding';
 
 export const fitnessZoneFlyer: PublicGymCatalogue = {
   name: business.name,
-  accent: '#c7f861',
+  accent: rates.accent,
   currency: 'INR',
   branches: [{id:'main',name:'Attili'}],
   plans: rates.offerings.flatMap(offering => rates.terms.map(({months,days}, index) => {

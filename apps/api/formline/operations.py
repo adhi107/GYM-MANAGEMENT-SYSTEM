@@ -343,8 +343,11 @@ async def gym_plan_add(payload: GymPlan, actor: Current, request: Request):
     return await create_membership_plan(actor, actor.tenant, payload, request)
 
 
-async def create_membership_plan(actor, tenant, payload, request, **audit_details):
-    plan = await actor.store.add("membership_plans", tenant["id"], {**payload.model_dump(), "created_at": stamp()})
+async def create_membership_plan(actor, tenant, payload, request, *, plan_id=None, **audit_details):
+    values = {**payload.model_dump(), "created_at": stamp()}
+    if months := payload.duration_months:
+        values["term"] = f"{months} month" + ("s" if months != 1 else "")
+    plan = await actor.store.add("membership_plans", tenant["id"], values, plan_id)
     await invalidate_catalogue(request.app.state.redis, tenant)
     await audit(actor.store, tenant["id"], actor.user["id"], "membership_plan.created", plan["id"],
                 price_minor=plan["price_minor"], **audit_details)
@@ -357,6 +360,8 @@ async def gym_plan_presentation(plan_id: Identifier, payload: PlanPresentation, 
     if actor.customer or actor.coach:
         deny()
     changes = payload.model_dump()
+    if "offer" not in payload.model_fields_set:
+        changes.pop("offer")
     plan = await actor.store.change("membership_plans", actor.tenant_id, plan_id, lambda old: {**old, **changes})
     if not plan:
         missing("Membership plan is unavailable")
@@ -373,6 +378,8 @@ async def gym_plan_update(plan_id: Identifier, payload: PlanUpdate, actor: Curre
 
 async def update_membership_plan(actor, tenant, plan_id, payload, request, **audit_details):
     changes = payload.model_dump(exclude={"version"})
+    if "offer" not in payload.model_fields_set:
+        changes.pop("offer")
     rate_fields = ("price_minor", "joining_fee_minor")
 
     def update(old):

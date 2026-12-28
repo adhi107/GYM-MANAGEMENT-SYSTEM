@@ -17,6 +17,7 @@ function publicPlanFields(plan?:Plan):Field[] {
     {name:'collection',label:'Public plan family',optional:true,initial:plan?.collection ?? undefined,
       hint:'Plans with the same family appear together as duration options.'},
     {name:'description',label:'Public description',type:'textarea',optional:true,initial:plan?.description},
+    {name:'offer',label:'Public offer',optional:true,initial:plan?.offer ?? undefined},
     {name:'highlights',label:'What’s included',type:'textarea',optional:true,initial:plan?.highlights?.join('\n'),
       hint:'Enter up to six features, one per line.'},
   ];
@@ -41,7 +42,7 @@ function PricingEditor({plan:initialPlan,currency,close}: {plan:Plan;currency:st
       return <div className="pricing-preview"><div><strong>Total for new checkouts</strong>
         <p>Existing memberships and submitted quotes keep their recorded amounts.</p></div>
         <output>{money(total,currency)}</output></div>;
-    }} onSave={({amount,joining,highlights,...values}) => api.patch('/membership-plans/'+plan.id,{...values,version:plan.version,
+    }} onSave={({amount,joining,highlights,offer,...values}) => api.patch('/membership-plans/'+plan.id,{...values,offer:offer ?? null,version:plan.version,
       price_minor:Math.round(amount*100),joining_fee_minor:Math.round(joining*100),highlights:planHighlights(highlights)})}/>;
 }
 
@@ -110,7 +111,7 @@ export function GymAction({keyName,identity,close}: {keyName:string;identity:Ide
     ],save:({amount,joining,highlights,...values}) => api.post('/membership-plans',{...values,highlights:planHighlights(highlights),
       price_minor:Math.round(amount*100),joining_fee_minor:Math.round(joining*100)})},
     'plan-presentation':{title:'Edit public plan details',fields:planCopy,
-      save:({highlights,...values}) => api.patch('/membership-plans/'+id+'/presentation',{...values,highlights:planHighlights(highlights)})},
+      save:({highlights,offer,...values}) => api.patch('/membership-plans/'+id+'/presentation',{...values,offer:offer ?? null,highlights:planHighlights(highlights)})},
     membership:{title:secondary ? 'Renew membership' : 'Assign membership',fields:[member,{name:'plan_id',label:'Membership plan',options:planChoices,
       initial:planChoices?.some(option => option.value === secondary) ? secondary : undefined},
       {name:'starts_on',label:'Start date',type:'date',optional:true,hint:'Defaults to today or after an existing membership.'}],

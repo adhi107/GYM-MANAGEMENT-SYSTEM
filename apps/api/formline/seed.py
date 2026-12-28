@@ -1,23 +1,64 @@
-"""Idempotent synthetic demonstration data."""
+"""Seed the Fitness Zone workspace and optional demonstration data."""
 
 import asyncio
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .auth import create_user
+from .branding import logo_png
 from .config import settings
 from .domain import TenantInput, local_today, now, stamp
 from .fitness_zone import BRANCH as FITNESS_ZONE_BRANCH, NAME as FITNESS_ZONE_NAME, SLUG as FITNESS_ZONE_SLUG
+from .fitness_zone import ACCENT as FITNESS_ZONE_ACCENT, install_flyer_plans
 from .platform import default_plans, provision
 from .store import PLATFORM, Conflict, Store
 
 DEMO_TENANT = "elite-fitness"
+FITNESS_ZONE_LOGO = "fitness-zone-attili-logo.jpg"
+FITNESS_ZONE_LOGO_ID = "fitness-zone-attili-logo"
 NAMES = ["Maya Chen", "Arjun Mehta", "Sofia Reyes", "Theo Martin", "Priya Nair",
          "Jordan Lee", "Isabel Torres", "Nikhil Rao", "Amara King", "Daniel Park",
          "Leena Joseph", "Avery Brooks", "Gabriel Flores", "Noah Williams", "Samira Shah",
          "Emma Wilson", "Rohan Das", "Sienna Lewis", "Milan Patel", "Elena Novak",
          "Zoe Thomas", "Jay Singh", "Cameron Young", "Kiran Iyer", "Alex Morgan",
          "Taylor Scott", "Tara Sen", "Rowan Ellis", "Kai Walker", "Luca Costa"]
+
+
+async def fitness_zone_data(store: Store, *, create_missing: bool):
+    slug = FITNESS_ZONE_SLUG
+    tenant = await store.get("tenants", PLATFORM, slug)
+    if tenant is None:
+        if not create_missing:
+            return
+        tenant = await store.ensure("tenants", PLATFORM, slug, {
+            "slug": slug, "name": FITNESS_ZONE_NAME, "accent": FITNESS_ZONE_ACCENT, "currency": "INR",
+            "timezone": "Asia/Kolkata", "language": "en", "status": "provisioning", "seed_source": slug,
+            "logo_id": FITNESS_ZONE_LOGO_ID, "created_at": stamp(),
+        })
+    if tenant["status"] != "provisioning":
+        await install_flyer_plans(store)
+        return
+    if not create_missing or tenant.get("seed_source") != slug:
+        return
+
+    # Finish this seed's partial workspace before making it visible. Stable IDs let a restart resume safely.
+    await store.ensure("branches", slug, FITNESS_ZONE_BRANCH["id"], {
+        "name": FITNESS_ZONE_BRANCH["name"], "created_at": stamp(),
+    })
+    await store.ensure("tenant_subscriptions", slug, "current", {
+        "plan_id": "professional", "expires_on": None, "grace_days": 0, "created_at": stamp(),
+    })
+    if not await store.get("tenant_assets", slug, FITNESS_ZONE_LOGO_ID):
+        logo = Path(__file__).with_name(FITNESS_ZONE_LOGO)
+        if not logo.is_file():
+            logo = logo.parents[2] / "web" / "public" / FITNESS_ZONE_LOGO
+        await store.ensure("tenant_assets", slug, FITNESS_ZONE_LOGO_ID, {
+            "png": logo_png(logo.read_bytes()), "created_at": stamp(),
+        })
+    await install_flyer_plans(store)
+    await store.change("tenants", PLATFORM, slug, lambda row: {**row, "status": "active"}
+                       if row["status"] == "provisioning" and row.get("seed_source") == slug else row)
 
 
 async def demo_data(store: Store):
@@ -27,7 +68,7 @@ async def demo_data(store: Store):
             await provision(store, TenantInput(name=FITNESS_ZONE_NAME, slug=FITNESS_ZONE_SLUG,
                             branch_name=FITNESS_ZONE_BRANCH["name"], owner_name="Fitness Zone Owner",
                             owner_username="fitness-zone-owner", owner_password="development-only",
-                            accent="#c7f861"), demo=True)
+                            accent=FITNESS_ZONE_ACCENT), demo=True)
         except Conflict:
             if not await store.get("tenants", PLATFORM, FITNESS_ZONE_SLUG):
                 raise
@@ -161,12 +202,15 @@ async def demo_data(store: Store):
 
 async def main():
     config = settings()
-    if not config.demo or config.environment == "production":
-        raise SystemExit("Enable FORMLINE_DEMO in a development environment to run the seed")
+    if not config.should_seed_fitness_zone and not config.demo:
+        raise SystemExit("Enable FORMLINE_SEED_FITNESS_ZONE or FORMLINE_DEMO to run the seed")
     store = Store(config.database_url, config.database_name)
     try:
         await store.initialize()
-        await demo_data(store)
+        await default_plans(store)
+        await fitness_zone_data(store, create_missing=config.should_seed_fitness_zone)
+        if config.demo:
+            await demo_data(store)
     finally:
         await store.close()
 

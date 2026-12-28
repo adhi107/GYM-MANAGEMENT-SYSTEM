@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     redis_url: str = ""
     jwt_secret: str = ""
     demo: bool = False
+    seed_fitness_zone: bool | None = None
     access_minutes: int = 10
     refresh_days: int = 14
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080"
@@ -23,6 +24,12 @@ class Settings(BaseSettings):
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
     mock_webhook_secret: str = ""
+
+    @property
+    def should_seed_fitness_zone(self) -> bool:
+        if self.seed_fitness_zone is not None:
+            return self.seed_fitness_zone
+        return self.environment == "production"
 
     @model_validator(mode="after")
     def require_production_settings(self):

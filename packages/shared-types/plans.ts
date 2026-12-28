@@ -1,7 +1,9 @@
 import type {PublicGymPlan} from './index';
 
-export function planTerm(plan: PublicGymPlan) {
-  return plan.term ?? (plan.duration_days + (plan.duration_days === 1 ? ' day' : ' days'));
+export function planTerm(plan: Pick<PublicGymPlan,'term'|'duration_days'|'duration_months'>) {
+  if (plan.term) return plan.term;
+  if (plan.duration_months) return plan.duration_months + (plan.duration_months === 1 ? ' month' : ' months');
+  return plan.duration_days + (plan.duration_days === 1 ? ' day' : ' days');
 }
 
 export function comparePlanPrice(plan:PublicGymPlan, options:PublicGymPlan[]) {

@@ -219,6 +219,29 @@ dialog{color:var(--text);background:var(--surface);padding:0;border:1px solid va
 dialog::backdrop{background:#05070bbd;backdrop-filter:blur(2px)}
 .dialog-head{padding:14px var(--space-5);display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--border)}
 .dialog-form{padding:var(--space-5);display:grid;gap:var(--space-4)}
+.membership-import-dialog { width:min(760px, calc(100vw - 24px)); max-width:none; }
+.membership-import-plan {
+  min-inline-size:0;
+  margin:0;
+  padding:14px;
+  border:1px solid var(--border);
+  border-radius:12px;
+}
+.membership-import-plan legend { padding:0 6px; font-weight:700; }
+.membership-import-plan > .button { margin-top:10px; }
+.membership-import-reference { margin-top:8px; overflow-wrap:anywhere; }
+.membership-import-warnings { padding-inline-start:22px; color:var(--muted); }
+.membership-import-source summary { cursor:pointer; }
+.membership-import-source pre {
+  max-height:220px;
+  overflow:auto;
+  padding:10px;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  border:1px solid var(--border);
+  border-radius:8px;
+}
+.membership-plan-offer { font-weight:700; overflow-wrap:anywhere; }
 .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4)}
 .form-wide{grid-column:1/-1}
 .dialog-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:10px}

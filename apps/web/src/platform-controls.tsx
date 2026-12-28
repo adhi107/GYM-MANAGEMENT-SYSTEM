@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
-import {ArrowRight,Building2,ImagePlus,Plus,SlidersHorizontal} from 'lucide-react';
+import {ArrowRight,ArrowUpRight,Building2,ImagePlus,Plus,SlidersHorizontal,Upload} from 'lucide-react';
 import {featureNames} from '@formline/shared-types';
 import type {PlatformTenant} from '@formline/shared-types';
+import {planTerm} from '@formline/shared-types/plans';
 import {choices,route,useAction} from './page-tools';
 import type {List,Plan} from './page-tools';
 import {PaginatedList,Pagination} from './pagination';
@@ -9,6 +10,8 @@ import {api} from './state';
 import {dateText,Empty,ErrorState,FormDialog,GymMark,Loading,money,Panel,Status,Table,useData} from './ui';
 import {AccountSetupForm,ResetMobileSignIn} from './account-setup';
 import type {LoginSetupResult} from './account-setup';
+import {publicMembershipHref} from './public-gym';
+import {MembershipPlanImport} from './membership-plan-import';
 
 const statusValues = ['active','trial','inactive','suspended','archived'];
 const tenantPath = (id:string) => '/platform/tenants/'+encodeURIComponent(id);
@@ -127,21 +130,34 @@ export function TenantCatalogue({tenant,admin}: {tenant:PlatformTenant;admin:boo
   const [edit,setEdit] = useState<Plan|'new'>();
   const [retired,setRetired] = useState(false);
   const [search,setSearch] = useState('');
+  const [importPlans,setImportPlans] = useState(false);
   const row = edit === 'new' ? undefined : edit;
-  const items = data.data?.filter(plan => !!plan.retired === retired && plan.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const isPublic = Boolean(tenant.features?.includes('public') && tenant.features.includes('memberships'));
+  const items = data.data?.filter(plan => !!plan.retired === retired &&
+    [plan.name,plan.collection,plan.offer].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="tenant-section" aria-label="Membership catalogue">
     <div className="filter-bar"><label>Find membership plans<input value={search} onChange={event => setSearch(event.target.value)}/></label>
       <label>Availability<select value={String(retired)} onChange={event => setRetired(event.target.value === 'true')}>
         <option value="false">Available</option><option value="true">Retired</option></select></label>
-      {admin && <button className="button primary" onClick={() => setEdit('new')}><Plus size={17}/>Create membership plan</button>}</div>
+      {admin && <button className="button primary" onClick={() => setEdit('new')}><Plus size={17}/>Create membership plan</button>}
+      {admin && <button type="button" className="button secondary" onClick={() => setImportPlans(true)}>
+        <Upload size={16} aria-hidden="true"/>Import membership plans
+      </button>}
+      {isPublic &&
+        <a className="button secondary" href={publicMembershipHref(tenant.slug)} target="_blank" rel="noreferrer">
+          View public membership page<ArrowUpRight size={15} aria-hidden="true"/>
+        </a>}
+    </div>
     {!tenant.features?.includes('memberships') && <p className="quiet">Memberships are disabled for this gym.</p>}
     {data.isLoading && <Loading/>}{data.error && <ErrorState error={data.error}/>}
     {items?.length ? <Table label="Membership plans" pageKey={JSON.stringify([search,retired])} headers={['Plan','Duration','Price','Joining fee',...(admin ? ['Actions'] : [])]}>
       {items.map(item => <tr key={item.id}><td><strong>{item.name}</strong>{item.collection && <div className="quiet">{item.collection}</div>}</td>
-        <td>{item.term || item.duration_days+' days'}</td><td>{money(item.price_minor,tenant.currency)}</td>
+        <td>{planTerm(item)}</td><td>{money(item.price_minor,tenant.currency)}{item.offer && <div className="membership-plan-offer">{item.offer}</div>}</td>
         <td>{money(item.joining_fee_minor ?? 0,tenant.currency)}</td>{admin && <td><button className="button secondary small"
           aria-label={'Edit membership plan '+item.name} onClick={() => setEdit(item)}>Edit plan</button></td>}</tr>)}</Table> :
       items && <Empty title="No membership plans match"/>}
+    {importPlans && <MembershipPlanImport endpoint={endpoint} gym={tenant.name} currency={tenant.currency}
+      isPublic={isPublic} close={() => setImportPlans(false)}/>}
     {edit && <FormDialog title={row ? 'Edit gym membership plan' : 'Create gym membership plan'} onClose={() => setEdit(undefined)} submit="Save plan" fields={[
       {name:'name',label:'Plan name',initial:row?.name},
       ...(!row ? [{name:'duration_days',label:'Duration (days)',type:'number',initial:30,min:1,max:36525}] : []),
@@ -149,11 +165,12 @@ export function TenantCatalogue({tenant,admin}: {tenant:PlatformTenant;admin:boo
       {name:'joining_fee',label:'Joining fee ('+tenant.currency+')',type:'number',initial:(row?.joining_fee_minor ?? 0)/100,min:0,step:'.01'},
       {name:'collection',label:'Public plan family',initial:row?.collection ?? '',optional:true},
       {name:'description',label:'Description',type:'textarea',initial:row?.description,optional:true},
+      {name:'offer',label:'Public offer',initial:row?.offer ?? '',optional:true},
       {name:'highlights',label:'Included features',type:'textarea',initial:row?.highlights?.join('\n'),optional:true,hint:'Up to six features, one per line.'},
       ...(row ? [{name:'retired',label:'Retire plan for new sales',type:'checkbox',initial:row.retired}] : []),
     ]} onSave={values => {
       const payload = {name:values.name,price_minor:Math.round(values.price*100),joining_fee_minor:Math.round(values.joining_fee*100),
-        collection:values.collection || null,description:values.description || '',
+        collection:values.collection || null,description:values.description || '',offer:values.offer || null,
         highlights:(values.highlights ?? '').split('\n').map((item:string) => item.trim()).filter(Boolean)};
       return row ? api.patch(endpoint+'/'+row.id,{...payload,retired:values.retired,version:row.version}) :
         api.post(endpoint,{...payload,duration_days:values.duration_days});

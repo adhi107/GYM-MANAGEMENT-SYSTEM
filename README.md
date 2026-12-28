@@ -43,7 +43,9 @@ Use workspace code `fitness-zone-attili` for the Fitness Zone owner. Demo mode i
 2. Open **Membership requests** in the owner’s Overview. Approve with a start date and an existing member or a new member record. Reject a request to close it without issuing a membership.
 3. The approval appears in **History**, and the membership becomes active on its start date. Month-based plans use calendar months. Checkout records a request for the gym to review and arrange payment.
 
-For production, sign in as the platform administrator with workspace code `_platform`. Use **Create gym** with workspace code `fitness-zone-attili`, branch name `Attili`, INR, and a subscription with Members, Memberships, Public booking, and CRM enabled. Provisioning loads the flyer plans and connects the owner’s dashboard to requests already submitted for that workspace.
+On the first production API startup, the seed creates the `fitness-zone-attili` workspace, the Attili branch, branding, an INR Professional subscription, and the nine flyer plans. Requests already stored for that workspace appear in the same inbox. Sign in as the platform administrator with workspace code `_platform` and use **Gyms → Fitness Zone Attili → Owners** to invite the gym owner.
+
+Visitors can use **Change gym** in the membership catalogue. Each gym with public memberships enabled has its own link at `/?gym=<workspace-code>#memberships`. Owners and platform admins can open it from **View public membership page**.
 
 ## Running without Docker
 
@@ -98,6 +100,7 @@ Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the 
 - **Branches** shows member counts by location. **Owners** creates accounts with temporary passwords. **Platform activity** records member-access changes, logo uploads, and other platform administration changes.
 - Select an overview metric to open its records with the date, branch, or status filter applied. Use **Finances → Cash flow analysis** to inspect payments and expenses by category, and use the expense ledger to repeat, correct, or export records.
 - Open **Memberships → Plans & pricing → Edit plan & pricing** to change a plan’s rate, joining fee, public description, inclusions, or availability. Prices apply to new sales, and price history records the previous rate and fee. Plans with the same public plan family appear together as duration options on that gym’s catalogue.
+- Use **Import membership plans** to upload a flyer, price list, or spreadsheet, or paste the plan details. Review the extracted names, prices, durations, and offers, then publish to the gym’s catalogue. Super admins can import from **Gyms → Membership catalogue** for the selected gym. Use **Edit plan & pricing** or the platform **Edit plan** to update offers later.
 
 ## Documentation
 

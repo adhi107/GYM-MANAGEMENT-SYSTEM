@@ -263,17 +263,20 @@ class MemberPatch(Input):
 class GymPlan(Input):
     name: Label
     duration_days: int = Field(ge=1, le=36525)
+    duration_months: int | None = Field(default=None, ge=1, le=120)
     price_minor: Money
     joining_fee_minor: Money = 0
     description: str = Field(default="", max_length=400)
     collection: Label | None = None
     highlights: list[Label] = Field(default_factory=list, max_length=6)
+    offer: str | None = Field(default=None, max_length=160)
 
 
 class PlanPresentation(Input):
     collection: Label | None = None
     description: str = Field(default="", max_length=400)
     highlights: list[Label] = Field(default_factory=list, max_length=6)
+    offer: str | None = Field(default=None, max_length=160)
 
 
 class PlanUpdate(PlanPresentation):

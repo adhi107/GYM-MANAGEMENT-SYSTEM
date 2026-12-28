@@ -1,4 +1,5 @@
 {
+  "accent": "#32fb18",
   "terms": [{"months": 1, "days": 30}, {"months": 3, "days": 90}, {"months": 6, "days": 180}],
   "offerings": [
     {"key": "strength", "name": "Only Strength Membership", "description": "Strength training access.", "prices": [899, 1999, 3499]},

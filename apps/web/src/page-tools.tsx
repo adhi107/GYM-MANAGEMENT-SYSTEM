@@ -8,7 +8,7 @@ export type Open = (action: string) => void;
 export type PageParams = URLSearchParams;
 export type List<T> = {items: T[];total: number};
 export type Plan = {id:string;name:string;duration_days:number;duration_months?:number|null;term?:string|null;price_minor:number;
-  joining_fee_minor?:number;description:string;collection?:string|null;highlights?:string[];retired?:boolean;version:number};
+  joining_fee_minor?:number;description:string;collection?:string|null;highlights?:string[];offer?:string|null;retired?:boolean;version:number};
 export type Branch = {id:string;name:string};
 export const options = (items?: {id:string;name:string}[]) => items?.map(item => ({value:item.id,label:item.name})) ?? [];
 export const choices = (values: string[]) => values.map(value => ({value,label:value[0].toUpperCase()+value.slice(1).replaceAll('_',' ')}));

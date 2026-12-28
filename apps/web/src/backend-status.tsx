@@ -17,7 +17,7 @@ export function BackendStatus({publicPage = false}: {publicPage?:boolean}) {
     <CircleAlert size={18} aria-hidden="true"/>
     <span>{health.error ? 'The gym server is unavailable. Sign-in and changes need a live connection.' :
       publicPage ? 'Some membership details may be out of date while the gym updates its server.' :
-      'This workspace is connected to an older API. Restart it with the current build to use the latest nutrition and workout features.'}</span>
+      'This workspace is connected to an older API. Deploy the current API build to use the latest features.'}</span>
     <button className="button secondary small" disabled={health.isFetching} onClick={() => void health.refetch()}>Check connection</button>
   </div>;
 }

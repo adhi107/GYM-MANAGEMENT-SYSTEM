@@ -13,6 +13,7 @@ _PACKAGED_RATES = Path(__file__).resolve().with_name(_RATE_FILE)
 _RATE_PATH = (_PACKAGED_RATES if _PACKAGED_RATES.is_file() else
               _PACKAGED_RATES.parent / "../../../packages/shared-types" / _RATE_FILE)
 RATES = json.loads(_RATE_PATH.read_text(encoding="utf-8"))
+ACCENT = RATES["accent"]
 
 
 def flyer_plans():

@@ -30,7 +30,7 @@ export interface PublicGymCatalogue {
   plans: {
     id: string; name: string; description: string; duration_days: number;
     price_minor: number; joining_fee_minor: number; collection?: string | null; term?: string | null;
-    duration_months?: number | null; highlights?: string[];
+    duration_months?: number | null; highlights?: string[]; offer?: string | null;
   }[];
   member_features?: string[];
   trial_booking: boolean;

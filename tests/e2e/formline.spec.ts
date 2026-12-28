@@ -254,17 +254,69 @@ test('super admin manages a tenant logo, member counts, and public catalogue',as
   await plan.getByRole('button',{name:'Save plan'}).click();
   await expect(plan).toBeHidden();
   await expect(gym.getByRole('cell',{name:'Tenant-only 30-day plan',exact:true})).toBeVisible();
+  const catalogue = '/?gym='+slug+'#memberships';
+  await expect(gym.getByRole('link',{name:'View public membership page'})).toHaveAttribute('href',catalogue);
+  await expect(gym.getByRole('button',{name:'Import membership plans'})).toBeVisible();
   const visitor = await browser.newPage({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-  await visitor.goto('/?gym='+slug+'#memberships');
+  await visitor.goto('/#memberships');
+  await expect(visitor.getByRole('heading',{name:'Only Strength Membership'})).toBeVisible();
+  await visitor.getByRole('button',{name:'Change gym'}).click();
+  const chooser = visitor.getByRole('dialog',{name:'Choose a gym'});
+  await chooser.getByLabel('Search by gym name or workspace code').fill(name.toUpperCase());
+  await chooser.getByRole('link',{name:new RegExp(name)}).click();
+  await expect(visitor).toHaveURL(new URL(catalogue,baseURL).href);
   await expect(visitor.getByRole('heading',{name:'Tenant-only 30-day plan'})).toBeVisible();
+  await expect(visitor.getByRole('heading',{name:'Only Strength Membership'})).toHaveCount(0);
   const brand = visitor.getByRole('banner').getByRole('link',{name:name+' home'});
   await expect(brand.locator('img')).toHaveAttribute('src',new RegExp('/public/'+slug+'/logo/'));
   expect(await brand.locator('img').evaluate((image:HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBeGreaterThan(0);
+  await visitor.getByRole('article',{name:'Tenant-only 30-day plan'}).getByRole('link',{name:'Select plan'}).click();
+  await expect(visitor).toHaveURL(new RegExp('gym='+slug+'&plan='));
+  await expect(visitor.getByRole('heading',{name:'Membership checkout'})).toBeVisible();
+  await expect(visitor.getByRole('link',{name:'Back to membership plans'})).toHaveAttribute('href',catalogue);
+  await visitor.getByLabel('Full name').fill('Multi-gym checkout visitor');
+  await visitor.getByLabel('Email or phone').fill('multi-gym@example.test');
+  await visitor.getByRole('button',{name:'Request membership'}).click();
+  await expect(visitor.getByRole('heading',{name:'Request received'})).toBeVisible();
+  const requests = await admin.request.get(api+'/membership-requests',{headers:ownerHeaders});
+  expect(requests.ok()).toBeTruthy();
+  expect((await requests.json()).items).toEqual(expect.arrayContaining([expect.objectContaining({name:'Multi-gym checkout visitor'})]));
+  await visitor.getByRole('link',{name:'Back to membership plans'}).click();
+  await visitor.getByRole('button',{name:'Change gym'}).click();
+  await chooser.getByLabel('Search by gym name or workspace code').fill('fitness-zone-attili');
+  await chooser.getByRole('link',{name:/Fitness Zone Attili/}).click();
+  await expect(visitor.getByRole('heading',{name:'Only Strength Membership'})).toBeVisible();
+  await expect(visitor.getByRole('heading',{name:'Tenant-only 30-day plan'})).toHaveCount(0);
   await gym.getByRole('button',{name:'Activity',exact:true}).click();
   await expect(gym.getByRole('cell',{name:'branding logo uploaded'})).toBeVisible();
   mkdirSync('.cache/screenshots',{recursive:true});
   await admin.screenshot({path:'.cache/screenshots/platform-tenant-controls.png'});
   await Promise.all([admin.close(),visitor.close()]);
+});
+
+test('gym owner can review a flyer draft and publish an edited offer',async ({page}) => {
+  await demo(page,'Gym owner');
+  await page.getByRole('link',{name:'Memberships',exact:true}).click();
+  await page.getByRole('button',{name:'Import membership plans'}).click();
+  const name = 'Evening Strength '+Date.now();
+  const upload = page.getByRole('dialog',{name:'Import membership plans'});
+  await upload.getByLabel('Membership flyer or price list').setInputFiles({
+    name:'gym-rates.csv',mimeType:'text/csv',
+    buffer:Buffer.from('Plan name,Duration,Price,Offer\n'+name+',3 months,1800,Introductory rate\n'),
+  });
+  await upload.getByRole('button',{name:'Extract plans'}).click();
+  const review = page.getByRole('dialog',{name:'Review imported plans'});
+  await expect(review.getByLabel('Price (INR)',{exact:true})).toHaveValue('1800');
+  await review.getByLabel('Price (INR)',{exact:true}).fill('1499');
+  await review.getByLabel('Public offer').fill('December training offer');
+  await review.getByRole('button',{name:'Publish 1 plan'}).click();
+  await expect(review).toBeHidden();
+  await page.goto('/?gym=elite-fitness#memberships');
+  const plan = page.getByRole('article',{name,exact:true});
+  await expect(plan.getByText('December training offer')).toBeVisible();
+  await expect(plan.getByText('₹1,499',{exact:true})).toBeVisible();
+  await expect(plan.getByText('3 months',{exact:true})).toBeVisible();
+  await expect(page.getByText('Some membership details may be out of date', {exact:false})).toHaveCount(0);
 });
 
 test('trainer assigns a meal plan and a group class to a member on a phone',async ({browser,baseURL}) => {

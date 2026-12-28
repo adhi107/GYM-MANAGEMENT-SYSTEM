@@ -162,14 +162,29 @@ export type GymPlan = {
   "collection"?: string | null;
   "description"?: string;
   "duration_days": number;
+  "duration_months"?: number | null;
   "highlights"?: Array<string>;
   "joining_fee_minor"?: number;
   "name": string;
+  "offer"?: string | null;
   "price_minor": number;
 };
 
 export type HTTPValidationError = {
   "detail"?: Array<ValidationError>;
+};
+
+export type ImportedPlanDraft = {
+  "collection"?: string;
+  "description"?: string;
+  "duration_days"?: number | null;
+  "duration_months"?: number | null;
+  "highlights"?: Array<string>;
+  "joining_fee_minor"?: number | null;
+  "name"?: string;
+  "offer"?: string;
+  "price_minor"?: number | null;
+  "source"?: string;
 };
 
 export type Lead = {
@@ -252,6 +267,17 @@ export type MemberPatch = {
   "phone"?: string | null;
   "progress_consent"?: boolean | null;
   "status"?: "active" | "inactive" | "suspended" | "archived" | "trial" | null;
+};
+
+export type MembershipImportPreview = {
+  "plans": Array<ImportedPlanDraft>;
+  "source_text"?: string;
+  "warnings": Array<string>;
+};
+
+export type MembershipImportPublish = {
+  "plans": Array<GymPlan>;
+  "request_id": string;
 };
 
 export type MembershipInput = {
@@ -353,6 +379,7 @@ export type PlanPresentation = {
   "collection"?: string | null;
   "description"?: string;
   "highlights"?: Array<string>;
+  "offer"?: string | null;
 };
 
 export type PlanUpdate = {
@@ -361,6 +388,7 @@ export type PlanUpdate = {
   "highlights"?: Array<string>;
   "joining_fee_minor": number;
   "name": string;
+  "offer"?: string | null;
   "price_minor": number;
   "retired"?: boolean;
   "version": number;
@@ -409,6 +437,12 @@ export type PublicCheckout = {
   "plan_id": string;
   "quote_minor": number;
   "request_id": string;
+};
+
+export type PublicGymSummary = {
+  "logo_url": string | null;
+  "name": string;
+  "slug": string;
 };
 
 export type PublicTrial = {
