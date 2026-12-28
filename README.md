@@ -1,57 +1,46 @@
-# Fitness Zone Attili
+# Formline
 
-Fitness Zone Attili has a public membership website, an installable web app, and a native Expo app. The gym’s membership options come from its rate flyer. The separate Elite Fitness workspace contains synthetic records for demonstrating the management tools.
+**Multi-tenant gym management for platform admins, owners, trainers, and members.**
 
-## Docker development
+[Quick start](#quick-start) · [Demo accounts](#demo-accounts) · [Membership catalogues](#membership-catalogues) · [Architecture](#architecture) · [Deployment](#deployment)
+
+![Athlete beside a strength-training rack](apps/web/public/gym.webp)
+
+Formline connects a branded public membership site, an installable web workspace, and a native Expo app to one API. Each gym has its own workspace, branches, pricing, and member records. Platform admins manage gym subscriptions and module access from a separate console.
+
+**Fitness Zone Attili** ships with a public catalogue based on its rate flyer. **Elite Fitness** is a separate demo gym with synthetic members, visits, payments, and training records.
+
+## What you can do
+
+| Area | Workflows |
+| --- | --- |
+| **Public site** | Find a gym, compare plans and durations, view offers and joining fees, choose a location, and submit a membership or trial request where enabled. |
+| **Memberships** | Import a flyer or price list, review and publish plans, edit pricing and offers, approve requests, and assign, renew, or freeze memberships. |
+| **Members and staff** | Create or import members, onboard accounts by mobile number, assign trainers, manage member status, and configure staff roles and branch access. |
+| **Attendance and classes** | Record manual or QR check-ins, track occupancy, correct visits, schedule group classes, reserve seats, and send in-app reminders. |
+| **Training and nutrition** | Assign workouts and meal plans, track completion and progress, calculate nutrients for measured portions, and manage equipment instructions. |
+| **Finance and operations** | Record payments and expenses, issue PDF receipts, review cash flow, export ledgers, and manage leads, inventory, lockers, and wellness logs. |
+| **Platform administration** | Provision gyms and owners, manage subscriptions and module overrides, compare member seats by gym or branch, upload logos, and review audit activity. |
+
+Module access depends on the gym’s subscription, overrides, and the signed-in user’s role. Consult the [feature matrix](FEATURE_MATRIX.md) and [known limitations](docs/LIMITATIONS.md) for scope and integration status.
+
+## Quick start
+
+### Run without Docker
+
+Use Node.js **22.22+ in the Node 22 line**, Python **3.12**, and [uv](https://docs.astral.sh/uv/). The project pins Node in [`.nvmrc`](.nvmrc).
 
 ```sh
-docker compose up --build -d
+npm ci
+npm run dev
 ```
 
-| Surface | Address |
-| --- | --- |
-| Workspace | http://127.0.0.1:8080 |
-| Fitness Zone Attili catalogue | http://127.0.0.1:8080/?gym=fitness-zone-attili |
-| Swagger UI | http://127.0.0.1:8080/api/docs |
-| OpenAPI JSON | http://127.0.0.1:8080/api/openapi.json |
-| Public Elite Fitness catalogue | http://127.0.0.1:8080/?gym=elite-fitness |
-| Readiness | http://127.0.0.1:8080/health |
+Open [the web app](http://127.0.0.1:5173/). The launcher starts or reuses the API on port **8000**, waits for readiness, then starts Vite on port **5173**. Local development uses SQLite, demo accounts, and mock payments by default. Set `FORMLINE_WEB_PORT` or `FORMLINE_API_PORT` if a port is in use.
 
-Copy `.env.example` to `.env` to override Compose defaults. See [deployment](docs/DEPLOYMENT.md) for service profiles, backup and restore.
+<details>
+<summary>Run the API and web app in separate PowerShell terminals</summary>
 
-To develop against MinIO, set `MINIO_IMAGE` in `.env` to an accessible MinIO server image, or tag a local build as `formline/minio:local`. Start it with `docker compose --profile object-storage up -d minio`.
-
-If another application already uses port 8080, set `FORMLINE_GATEWAY_PORT=8082` before starting Compose and open the workspace on port 8082. If you set a custom `FORMLINE_ALLOWED_ORIGINS`, include the new browser origin there.
-
-### Demo accounts
-
-Open **Sign in** from the website header, then choose a demo account below the sign-in button or enter the credentials below. The shortcut cards show the workspace each account opens. Elite Fitness accounts use workspace code `elite-fitness`.
-
-| Portal | Username | Password |
-| --- | --- | --- |
-| Gym owner | `owner` | `12345` |
-| Fitness Zone owner | `fitness-zone-owner` | `12345` |
-| Member | `customer` | `12345` |
-| Trainer | `trainer` | `12345` |
-| Platform administrator | `superadmin` | `12345` |
-
-Use workspace code `fitness-zone-attili` for the Fitness Zone owner. Demo mode is for local development. The production configuration rejects demo accounts and mock payments.
-
-### Fitness Zone membership requests
-
-1. Select a plan and term on the website or mobile app, then submit your details from checkout.
-2. Open **Membership requests** in the owner’s Overview. Approve with a start date and an existing member or a new member record. Reject a request to close it without issuing a membership.
-3. The approval appears in **History**, and the membership becomes active on its start date. Month-based plans use calendar months. Checkout records a request for the gym to review and arrange payment.
-
-On the first production API startup, the seed creates the `fitness-zone-attili` workspace, the Attili branch, branding, an INR Professional subscription, and the nine flyer plans. Requests already stored for that workspace appear in the same inbox. Sign in as the platform administrator with workspace code `_platform` and use **Gyms → Fitness Zone Attili → Owners** to invite the gym owner.
-
-Visitors can use **Change gym** in the membership catalogue. Each gym with public memberships enabled has its own link at `/?gym=<workspace-code>#memberships`. Owners and platform admins can open it from **View public membership page**.
-
-## Running without Docker
-
-Install Node 22 and [uv](https://docs.astral.sh/uv/). From the repository root, run `npm ci` on the first setup and then `npm run dev`. This starts or reuses the API on port 8000, waits for readiness, and starts the web development server on port 5173. The API reloads when its source changes. Local defaults enable demo accounts and mock checkout.
-
-To run the API and web server in separate PowerShell terminals, start the API with:
+Start the API from the repository root.
 
 ```powershell
 uv sync --project apps/api --python 3.12 --locked
@@ -60,54 +49,165 @@ $env:FORMLINE_PAYMENT_PROVIDER = "mock"
 uv run --project apps/api --locked uvicorn formline.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/formline --no-access-log
 ```
 
-In another terminal from the repository root run:
+Start the web app from the repository root in a second terminal.
 
 ```powershell
 npm run dev -w @formline/web
 ```
 
-Open [API readiness through the web server](http://127.0.0.1:5173/health) to confirm the browser can reach the updated backend. On Windows, stop Vite and Expo before running `npm ci` again.
+Vite proxies `/api` and `/health` to the API on port 8000. Set `API_PROXY` to use a different API origin. On Windows, stop Vite and Expo before reinstalling dependencies with `npm ci`.
 
-The API logs the request method, route, status, request ID, and duration in its terminal. After updating the web app, restart any separately launched API to load the new routes.
+</details>
 
-Open http://127.0.0.1:5173/#memberships. The flyer cards can display before the API is ready. Submitting requests and signing in require the API on port 8000. The API uses a local SQLite file when `FORMLINE_DATABASE_URL` is unset. Use a MongoDB connection string for the production storage adapter. Set credentials and other deployment parameters through environment variables. Leave the signing secret unset only for a temporary local instance.
+### Run with Docker Compose
 
-## Demonstrated workflow
+```sh
+docker compose up --build -d
+```
 
-1. Start as Super Admin. Create a gym, select a subscription plan, and configure module access.
-2. Give the provisioned owner their mobile number sign-in, workspace code, temporary password `12345`, and single-use setup code privately. The owner chooses a new password before opening the workspace. Create a membership plan, add a member with a mobile number, and assign the membership.
-3. Sign in as that member. Replace the temporary password, check in, log a workout, check out, and record a progress measurement.
-4. Open Attendance and Finances in the owner portal. Review visits, post a cash payment and an expense, download a receipt, and check the cash report.
-5. Disable Progress in the platform portal. The member navigation refreshes, and the API denies direct Progress requests immediately.
+Open [the Compose gateway](http://127.0.0.1:8080/). The stack includes Nginx, the web app, the API, MongoDB, Redis, and Celery workers. Copy [`.env.example`](.env.example) to `.env` to override development defaults. Set `FORMLINE_GATEWAY_PORT` to change port 8080 and update any custom `FORMLINE_ALLOWED_ORIGINS` accordingly.
 
-### Owner, trainer, and member tools
+| Open | Vite development | Docker Compose |
+| --- | --- | --- |
+| Fitness Zone Attili memberships | [View plans](http://127.0.0.1:5173/?gym=fitness-zone-attili#memberships) | [View plans](http://127.0.0.1:8080/?gym=fitness-zone-attili#memberships) |
+| Elite Fitness memberships | [View plans](http://127.0.0.1:5173/?gym=elite-fitness#memberships) | [View plans](http://127.0.0.1:8080/?gym=elite-fitness#memberships) |
+| Swagger UI | [API docs](http://127.0.0.1:5173/api/docs) | [API docs](http://127.0.0.1:8080/api/docs) |
+| OpenAPI schema | [View JSON](http://127.0.0.1:5173/api/openapi.json) | [View JSON](http://127.0.0.1:8080/api/openapi.json) |
+| Readiness | [Check status](http://127.0.0.1:5173/health) | [Check status](http://127.0.0.1:8080/health) |
 
-- Add active or trial members using their mobile number. New gym owners and staff also sign in with their mobile number. Issue a fresh setup code for an existing account from the member profile, Staff accounts, or Owners. This replaces that account’s previous sign-in details and ends its old sessions. The setup code expires after 24 hours. Share it privately once you’ve verified the recipient.
-- Open **Gym services → Equipment** to add your gym’s machines and accessories from the starter catalogue, view the guides, and assign equipment to members in the same branch. Members can read the instructions in **My equipment**. Use **Register equipment** to add items specific to your gym.
-- Open **Nutrition & BMI** to browse USDA food entries and see values for 100 g, 250 g, 500 g, 1 kg, or a custom weight. In a meal plan, select the food by name and weigh the portion in grams. The editor calculates calories, protein, carbohydrates, and fat when the source reports those nutrients for each item. The adult BMI calculator uses CDC categories and keeps the entered measurements on the device.
-- Open a member profile to deactivate, reactivate, archive, or change their trainer. Use the **Archived** status filter to find and restore archived profiles.
-- Open **Workouts → Workout library** to create or edit daily, weekly, two-week, and four-week routines. Use the training-day picker to lay out exercises and leave rest days. When assigning a workout, choose a start date and how long it should repeat. Edits in **Member training** apply to upcoming sessions. Members use **Daily schedule** to check off exercises, mark sessions complete, and see how many are left.
-- Open **Nutrition → Meal plan library** to create, import, copy, edit, or archive daily, weekly, and monthly meal templates. **Import plan** accepts Excel (`.xlsx`, `.xls`), CSV, TSV, and JSON files up to 2 MB. For spreadsheets, download the sample with `Day`, `Meal`, `Food`, `Grams`, and `FDC ID` columns, or use a `Day` column with meal columns such as `Breakfast` and `Lunch`. Review any foods that need a USDA match or measured portion before saving. **Member meal plans** shows assignments and lets staff apply updates to upcoming meals. Members can browse their schedule, download a grocery list on the web, and mark meals complete or skipped.
-- Open **Group classes → Schedule class** to reserve seats for selected members, set a duration and reminder, and optionally make the class invite-only. Members with an account receive reservations, reminders, and schedule changes in their in-app inbox when Notifications is enabled. The class schedule shows a live countdown to the start or end.
-- Long lists show page controls as records grow. Switch page size on the web for visit histories, member directories, ledgers, and data tables. Filters and exports apply to the full result set.
+For optional monitoring, mail and object-storage profiles, see [deployment and recovery](docs/DEPLOYMENT.md).
 
-### Super admin controls
+## Demo accounts
 
-- Open **Gyms** to compare member seats, active members, subscriptions, and renewal dates. Select a gym to see registered, trial, inactive, suspended, and archived counts or open a filtered member directory. Archiving releases a seat while preserving the record.
-- Use **Modules** in a gym’s control panel to inherit its subscription settings or override individual modules. Overrides can expire automatically. Use **Module access** to compare a module across gyms.
-- **Subscription plans** can be shared or reserved for one gym. **Membership catalogue** controls the selected gym’s prices, joining fees, descriptions, and available plans.
-- Upload a PNG, JPEG, or WebP under **Branding** to display it on that gym’s sign-in, public catalogue, and workspace. The default mark appears when a gym has no uploaded logo.
-- **Branches** shows member counts by location. **Owners** creates accounts with temporary passwords. **Platform activity** records member-access changes, logo uploads, and other platform administration changes.
-- Select an overview metric to open its records with the date, branch, or status filter applied. Use **Finances → Cash flow analysis** to inspect payments and expenses by category, and use the expense ledger to repeat, correct, or export records.
-- Open **Memberships → Plans & pricing → Edit plan & pricing** to change a plan’s rate, joining fee, public description, inclusions, or availability. Prices apply to new sales, and price history records the previous rate and fee. Plans with the same public plan family appear together as duration options on that gym’s catalogue.
-- Use **Import membership plans** to upload a flyer, price list, or spreadsheet, or paste the plan details. Review the extracted names, prices, durations, and offers, then publish to the gym’s catalogue. Super admins can import from **Gyms → Membership catalogue** for the selected gym. Use **Edit plan & pricing** or the platform **Edit plan** to update offers later.
+Select **Sign in**, then choose **Try a demo account** or enter a username and workspace code. All demo accounts use the local development password `12345`.
 
-## Documentation
+| Portal | Username | Workspace code |
+| --- | --- | --- |
+| Fitness Zone owner | `fitness-zone-owner` | `fitness-zone-attili` |
+| Elite Fitness owner | `owner` | `elite-fitness` |
+| Trainer | `trainer` | `elite-fitness` |
+| Member | `customer` | `elite-fitness` |
+| Super admin | `superadmin` | `_platform` |
 
-- Food data is bundled from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) Foundation Foods, SR Legacy, and FNDDS 2021–2023. Rebuild the reference with `python scripts/import_food_reference.py <USDA JSON ZIP paths>`.
-- [Architecture](ARCHITECTURE.md) and [database schema](docs/DATABASE.md)
-- [Implementation plan](IMPLEMENTATION_PLAN.md) and [feature status](FEATURE_MATRIX.md)
-- [Test plan](TEST_PLAN.md), [API conventions](docs/API.md) and [verification report](docs/VERIFICATION.md)
-- [Deployment, backups and restore](docs/DEPLOYMENT.md) and [Android and iOS builds](docs/ANDROID.md)
-- [Security controls and release checklist](SECURITY.md) and [known limitations](docs/LIMITATIONS.md)
+A quick end-to-end demo is to submit a plan request from the Fitness Zone catalogue, approve it in the Fitness Zone owner’s **Overview**, and check the new term in **Memberships**.
+
+## Membership catalogues
+
+### Give each gym its own page
+
+Share `/?gym=<workspace-code>#memberships`. Visitors can use **Change gym** to find another gym by name or workspace code. The selected gym supplies the logo, currency, branches, plans, and offers. Owners and super admins can copy the address from **View public membership page**.
+
+### Import, edit, and publish plans
+
+| Role | Where to start |
+| --- | --- |
+| Gym owner | **Memberships → Plans & pricing → Import membership plans** |
+| Super admin | **Gyms → select a gym → Membership catalogue → Import membership plans** |
+
+1. Upload a PDF, PNG, JPEG, WebP, Word (`.docx`), Excel (`.xlsx` or `.xls`), CSV, TSV, JSON, or text file. You can also paste a price list or download the CSV example.
+2. Review the extracted draft. Confirm each plan’s name, duration, price, joining fee, family, description, inclusions, and offer. Correct unclear scan results, and add or remove rows before publishing.
+3. Publish the reviewed plans to the selected gym’s catalogue. Visitors can see them when the gym has public memberships enabled. Use **Edit plan & pricing** or the super admin’s **Edit plan** for later changes.
+
+Imports support files up to **2 MB**, PDFs up to **four pages**, and **30 plans per batch**. A shared plan family groups durations on the public page. Price changes apply to new sales, while existing memberships and submitted requests keep their recorded rates.
+
+### Review membership requests
+
+Customers choose a term and location, then submit their details. The owner reviews the request in **Overview → Membership requests** and approves it with a start date and a new or existing member record. The approval appears in **History**, and calendar-month plans use calendar months for their end dates. This public checkout sends a request for the gym to review and arrange payment.
+
+## Daily workflows by role
+
+- **Owners and staff** use member profiles to manage access, assign trainers, track visits, and review financial activity. Open **Gym services → Equipment** to register equipment or assign it to members in the same branch. Account setup codes are single-use and expire after 24 hours.
+- **Trainers** use **Workouts → Workout library** to build daily, weekly, two-week, and four-week routines. Assign a start date and repeat period, then use **Member training** to update upcoming sessions.
+- **Nutrition staff** use **Nutrition → Meal plan library** to build, copy, or import meal templates. The importer accepts Excel, CSV, TSV, and JSON up to 2 MB. Use the CSV example and confirm foods that need a catalogue match or a measured portion before saving.
+- **Members** can check in, follow workouts and meals, mark sessions complete, view their progress, and read assigned equipment guides. The web meal-plan view can produce a grocery list.
+- **Super admins** use **Gyms** to compare usage and renewals, **Modules** to inherit or override subscription access, **Branding** to set gym logos, and **Platform activity** to review administrative changes.
+
+## Mobile app
+
+```sh
+npm ci
+npm run mobile
+```
+
+Set `EXPO_PUBLIC_FORMLINE_API` to the API address including `/api/v1`. Android emulators default to `http://10.0.2.2:8000/api/v1`. Use an API address reachable from the device when testing on a phone.
+
+The Expo app uses secure token storage and supports native workflows such as QR scanning, sign-in, and member activity. For Expo development builds, signing, EAS profiles and device checks, see [Android and iOS builds](docs/ANDROID.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web["React web app and public sites"] --> Gateway["Nginx or Vite proxy"]
+    Gateway --> API["FastAPI"]
+    Mobile["Expo mobile app"] --> API
+    API --> Mongo[("MongoDB in production")]
+    API --> SQLite[("SQLite for local development")]
+    API --> Redis[("Redis")]
+    Beat["Celery Beat"] --> Redis
+    Redis --> Worker["Celery worker"]
+    Worker --> Mongo
+```
+
+The web and mobile apps share TypeScript models and an API client. FastAPI derives gym scope from the authenticated session and enforces role, branch, and module access on protected endpoints. Platform records use the reserved `_platform` workspace. Money is stored in integer minor units, and membership dates follow each gym’s timezone.
+
+| Path | What lives there |
+| --- | --- |
+| [`apps/web`](apps/web) | React, TypeScript and Vite. Public catalogues, gym workspaces, and platform console. |
+| [`apps/mobile`](apps/mobile) | React Native and Expo. Member and staff screens. |
+| [`apps/api`](apps/api) | FastAPI service, storage adapters, checkout, imports, and background jobs. |
+| [`packages/shared-types`](packages/shared-types), [`packages/api-client`](packages/api-client), [`packages/design-tokens`](packages/design-tokens) | TypeScript models, shared requests, and design tokens. |
+| [`infrastructure`](infrastructure), [`scripts`](scripts), [`tests/e2e`](tests/e2e) | Containers, development and maintenance commands, and browser tests. |
+
+See [architecture and tenant isolation](ARCHITECTURE.md), [database schema](docs/DATABASE.md), and [API conventions](docs/API.md).
+
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `FORMLINE_ENVIRONMENT`, `FORMLINE_DEMO` | Environment and demo account mode. Production requires demo mode off. |
+| `FORMLINE_DATABASE_URL`, `FORMLINE_DATABASE_NAME` | Storage connection and database name. Local launches default to `formline.sqlite3`. |
+| `FORMLINE_REDIS_URL`, `FORMLINE_JWT_SECRET` | Redis connection and signing secret. Production requires Redis and a signing secret of at least 32 characters. |
+| `FORMLINE_ALLOWED_ORIGINS` | Comma-separated browser origins. Set these to the deployed web origins. |
+| `FORMLINE_BOOTSTRAP_USER`, `FORMLINE_BOOTSTRAP_PASSWORD` | Private credentials for creating the first platform admin. |
+| `FORMLINE_SEED_FITNESS_ZONE` | Override automatic Fitness Zone workspace seeding. Seeding defaults to on in production. |
+| `FORMLINE_PAYMENT_PROVIDER` | Mock for local testing or Razorpay with configured credentials. |
+| `EXPO_PUBLIC_FORMLINE_API` | API base URL for Expo clients, including `/api/v1`. |
+
+Keep production credentials in deployment secrets or a private environment file. See [API configuration](apps/api/formline/config.py), [the local environment example](.env.example), and [security controls](SECURITY.md).
+
+## Deployment
+
+1. Configure authenticated MongoDB, Redis, HTTPS ingress, browser origins, and secrets. Use `FORMLINE_ENVIRONMENT=production` with demo mode and mock payments off.
+2. Build and deploy the web and API together. GitHub Actions checks pushes and pull requests. Deploying to a running server is a separate step.
+3. Check `/health` through the deployment gateway. A ready API reports `status: ready` and an `api_revision` that meets the web build’s [required revision](packages/shared-types/api-revision.json). If the site reports an older API, deploy the current API image and check the gateway again.
+
+On first production startup, the seed creates the **Fitness Zone Attili** workspace if missing, including the Attili branch, logo, INR currency, Professional subscription, and nine flyer plans. It preserves existing gym settings and price edits. Sign in to `_platform` with the configured bootstrap account, change its temporary password, and invite the owner from **Gyms → Fitness Zone Attili → Owners**. Transfer private member and payment records through a database migration.
+
+Public membership requests and in-app notifications are available. Live provider payments and messaging, signed store builds, restore drills, and load testing have separate release prerequisites. See [deployment and recovery](docs/DEPLOYMENT.md), [security controls](SECURITY.md), and [known limitations](docs/LIMITATIONS.md).
+
+## Development and verification
+
+Run from the repository root after installing the project dependencies.
+
+```sh
+npm test
+npm run build
+npm run typecheck:mobile
+
+uv sync --project apps/api --python 3.12 --locked
+uv run --project apps/api --locked pytest apps/api/tests -q
+uv run --project apps/api --locked python scripts/generate_contract.py --check
+
+npx playwright install chromium
+npm run test:e2e
+```
+
+Browser tests launch a test API and web app with isolated demo data. To regenerate TypeScript API contracts after a schema change, rerun the contract command without `--check`. See the [test plan](TEST_PLAN.md), [verification report](docs/VERIFICATION.md), and [CI workflow](.github/workflows/ci.yml).
+
+## Further reading
+
+- [Feature matrix](FEATURE_MATRIX.md) · [Implementation plan](IMPLEMENTATION_PLAN.md)
+- [Architecture](ARCHITECTURE.md) · [Database schema](docs/DATABASE.md) · [API conventions](docs/API.md)
+- [Deployment and recovery](docs/DEPLOYMENT.md) · [Mobile builds](docs/ANDROID.md) · [Security](SECURITY.md)
+- Nutrition reference data comes from USDA FoodData Central Foundation Foods, SR Legacy, and FNDDS 2021–2023. To rebuild it, use [the reference import script](scripts/import_food_reference.py) with the [USDA dataset downloads](https://fdc.nal.usda.gov/download-datasets/).
 
