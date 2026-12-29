@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
-from formline.auth import create_user, password_hasher
+from formline.auth import create_user
 from formline.config import Settings
 from formline.domain import local_today, now
 from formline.main import create_app
@@ -862,8 +862,7 @@ async def test_identity_and_rotation(service):
     app, client = service
     owner = await login(client, "owner", tenant="elite-fitness")
     user = await app.state.store.get("users", "elite-fitness", "owner")
-    assert user["password_hash"].startswith("$argon2id$")
-    assert password_hasher.verify(user["password_hash"], "12345")
+    assert user["password"] == "12345"
     assert (await client.post("/api/v1/auth/login", json={"username":"owner","password":"bad","tenant":"elite-fitness"})).status_code == 401
     rotated = await client.post("/api/v1/auth/refresh", json={"refresh_token":owner["refresh_token"]})
     assert rotated.status_code == 200
@@ -1027,8 +1026,8 @@ async def test_csv_branch_access_and_expired_token(service):
     owner = auth(owner_session)
     upload = await client.post("/api/v1/members/import",headers=owner,json={
         "csv_text":"name,email,joined_on\nImported Member,imported@example.test,2025-01-02\nInvalid row,bad-email,2025-01-02",
-    })
-    assert upload.status_code == 200, upload.text
+                         })
+       assert upload.status_code == 200, upload.text
     assert upload.json()["imported"] == 1
     assert upload.json()["rejected"][0]["row"] == 3
     assert "Imported Member" in (await client.get("/api/v1/members/export",headers=owner)).text

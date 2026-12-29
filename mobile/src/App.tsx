@@ -448,7 +448,7 @@ function Mobile() {
       {session?.user.must_change_password && <>
         <Text style={[styles.title,{color:colors.text}]}>Change temporary password</Text>
         <Field label="Temporary password" value={password} onChange={setPassword} colors={colors} secure/>
-        <Field label="New password (14 characters minimum)" value={newPassword} onChange={setNewPassword} colors={colors} secure/>
+        <Field label="New password (6 characters minimum)" value={newPassword} onChange={setNewPassword} colors={colors} secure/>
         <Button colors={colors} title="Change password" disabled={busy} onPress={() => run(async () => {
           await api.post('/auth/password',{current:password,password:newPassword});const identity = await api.get<Identity>('/auth/me');
           updateIdentity({...session,...identity});setPassword('');setNewPassword('');

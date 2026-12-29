@@ -236,7 +236,7 @@ export function PasswordGate() {
   return <main className="gate"><Brand gym={session?.tenant ?? {name:'Platform Admin'}}/><h1>Secure your account</h1><p>Set a new password for {session?.user.username}.</p>
     <FormDialog title="Change temporary password" onClose={() => {if (useApp.getState().session?.user.must_change_password) void api.logout().catch(setError);}} submit="Change password" fields={[
       {name:'current',label:'Temporary password',type:'password',minLength:1},
-      {name:'password',label:'New password',type:'password',hint:'Use at least 14 characters.'},
+      {name:'password',label:'New password',type:'password',minLength:6,hint:'Use at least 6 characters.'},
     ]} onSave={async values => {
       await api.post('/auth/password', values);
       const identity = await api.get<Session>('/auth/me');

@@ -38,7 +38,7 @@ export function SettingsPage({identity}: {identity:Identity}) {
         <td>{row.phone_setup_available && <button className="button secondary small" onClick={() => setStaffSetup(row)}>Set up mobile sign-in</button>}</td>
       </tr>)}</Table> : staff.data && <Empty title="No staff accounts"/>}</Panel>}
     {form === 'password' && <FormDialog title="Change password" onClose={() => setForm('')} fields={[
-      {name:'current',label:'Current password',type:'password',minLength:1},{name:'password',label:'New password',type:'password',hint:'Use 14 or more characters.'},
+      {name:'current',label:'Current password',type:'password',minLength:1},{name:'password',label:'New password',type:'password',minLength:6,hint:'Use at least 6 characters.'},
     ]} onSave={values => api.post('/auth/password',values)}/>}
     {form === 'branch' && <FormDialog title="Add branch" onClose={() => setForm('')} fields={[{name:'name',label:'Branch name'}]} onSave={values => api.post('/branches',values)}/>}
     {form === 'staff' && <AccountSetupForm title="Add staff account" onClose={() => setForm('')} fields={[

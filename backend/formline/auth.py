@@ -6,6 +6,7 @@ from datetime import timedelta
 from secrets import token_urlsafe
 from typing import Annotated
 from uuid import uuid4
+from urllib.parse import urlparse
 
 import jwt
 from argon2 import PasswordHasher
@@ -22,7 +23,6 @@ from .store import PLATFORM, Conflict, Doc, Store
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 password_hasher = PasswordHasher()
-dummy_hash = password_hasher.hash(token_urlsafe(32))
 COOKIE = "formline_refresh"
 SETUP_PASSWORD = "12345"
 
@@ -32,19 +32,22 @@ def digest(value: str) -> str:
 
 
 async def check_password(encoded: str, password: str) -> bool:
-    try:
-        return await run_in_threadpool(password_hasher.verify, encoded, password)
-    except (InvalidHashError, VerificationError):
-        return False
+    if encoded.startswith("$argon2"):
+        try:
+            return await run_in_threadpool(password_hasher.verify, encoded, password)
+        except (InvalidHashError, VerificationError):
+            return False
+    return hmac.compare_digest(encoded, password)
 
 
 async def create_user(store: Store, tenant: str, username: str, password: str, name: str,
                       role: str, member_id: str | None = None, branches: list[str] | None = None,
                       must_change: bool = False, *, key: str | None = None, demo: bool = False,
                       email: str | None = None, phone_setup: Doc | None = None) -> Doc:
+    password_hash = await run_in_threadpool(password_hasher.hash, password)
     values = {
         "username": username.casefold(), "name": name, "role": role, "member_id": member_id,
-        "branch_ids": branches or [], "password_hash": await run_in_threadpool(password_hasher.hash, password),
+        "branch_ids": branches or [], "password_hash": password_hash,
         "must_change_password": must_change, "demo": demo, "created_at": stamp(), "email": email,
         **(phone_setup or {}),
     }
@@ -79,7 +82,8 @@ async def reset_phone_user(store: Store, user: Doc, phone: str):
     def apply(current):
         if current["version"] != user["version"]:
             raise Conflict("Sign-in details changed. Reload the account and try again.")
-        return {**current, **values, "password_hash": encoded}
+        updated = {key: value for key, value in current.items() if key != "password"}
+        return {**updated, **values, "password_hash": encoded}
 
     try:
         updated = await store.change("users", user["tenant_id"], user["id"], apply)
@@ -231,8 +235,9 @@ class RefreshInput(BaseModel):
 
 def csrf(request: Request):
     origin = request.headers.get("origin")
-    origins = request.app.state.config.allowed_origins.split(",")
-    if request.headers.get("x-formline-client") != "web" or (origin and origin not in origins):
+    origins = [value.strip() for value in request.app.state.config.allowed_origins.split(",") if value.strip()]
+    same_host = bool(origin and urlparse(origin).hostname == (request.headers.get("host") or "").split(":", 1)[0])
+    if request.headers.get("x-formline-client") != "web" or (origin and origin not in origins and not same_host):
         deny("Invalid browser request origin")
 
 
@@ -308,12 +313,23 @@ async def login(payload: Credentials, request: Request, response: Response):
         if user is not None and (request.app.state.config.demo or not user["demo"]):
             candidates.append(user)
     user = candidates[0] if len(candidates) == 1 else None
-    valid = await check_password(user["password_hash"] if user else dummy_hash, payload.password)
+    stored_password = user.get("password", user.get("password_hash", "")) if user else ""
+    valid = await check_password(stored_password, payload.password)
     setup = user.get("login_setup") if user else None
     if not user or not valid or (setup and (
             not payload.setup_code or not setup["digest"] or parse_time(setup["expires_at"]) <= now()
             or not hmac.compare_digest(setup["digest"], digest(payload.setup_code)))):
         raise HTTPException(401, "Invalid credentials or workspace")
+    if not stored_password.startswith("$argon2"):
+        encoded = await run_in_threadpool(password_hasher.hash, payload.password)
+
+        def migrate(current):
+            if current.get("password", current.get("password_hash", "")) != stored_password:
+                raise HTTPException(401, "Invalid credentials or workspace")
+            updated = {key: value for key, value in current.items() if key != "password"}
+            return {**updated, "password_hash": encoded}
+
+        user = await store.change("users", user["tenant_id"], user["id"], migrate)
     secret = token_urlsafe(40)
     expiry = now() + (timedelta(days=request.app.state.config.refresh_days) if payload.remember else timedelta(hours=12))
     if setup:
@@ -400,16 +416,19 @@ async def logout(response: Response, actor: Current):
 
 @router.post("/password")
 async def change_password(payload: Password, actor: Current):
-    if not await check_password(actor.user["password_hash"], payload.current):
+    stored_password = actor.user.get("password", actor.user.get("password_hash", ""))
+    if not await check_password(stored_password, payload.current):
         raise HTTPException(422, "Current password is incorrect")
     if payload.current == payload.password:
         raise HTTPException(422, "Choose a different password")
     encoded = await run_in_threadpool(password_hasher.hash, payload.password)
 
     def update(user):
-        if user["password_hash"] != actor.user["password_hash"]:
+        current_password = user.get("password", user.get("password_hash", ""))
+        if current_password != stored_password:
             raise Conflict("Password changed concurrently")
-        return {**user, "password_hash": encoded, "must_change_password": False, "login_setup": None}
+        updated = {key: value for key, value in user.items() if key != "password"}
+        return {**updated, "password_hash": encoded, "must_change_password": False, "login_setup": None}
 
     await actor.store.change("users", actor.tenant_id, actor.user["id"], update)
     for session in await actor.store.find("refresh_sessions", actor.tenant_id, user_id=actor.user["id"]):

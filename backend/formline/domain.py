@@ -167,7 +167,7 @@ class Credentials(Input):
 
 class Password(Input):
     current: Annotated[str, Field(min_length=1, max_length=256)]
-    password: Annotated[str, Field(min_length=14, max_length=256)]
+    password: Annotated[str, Field(min_length=6, max_length=256)]
 
 
 class TenantInput(Input):
